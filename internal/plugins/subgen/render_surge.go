@@ -100,14 +100,12 @@ func (r *SurgeRenderer) proxyLine(n Node, target string) string {
 		}
 		fmt.Fprintf(&b, "%s = snell, %s, %d, psk=%s, version=%d", n.Name, n.Server, n.Port, n.Password, ver)
 		if ver == 6 {
-			// Snell v6's transport mode is negotiated as part of the
-			// protocol profile. It must match the server's mode; older
-			// rows without an explicit value use sing-box's default.
-			mode, _ := n.Extra["mode"].(string)
-			if mode == "" {
-				mode = "default"
+			// Snell v6's mode defaults to "default" in Surge; only emit an
+			// explicit mode= parameter for non-default modes (unshaped /
+			// unsafe-raw) to match Surge's documented syntax.
+			if mode, _ := n.Extra["mode"].(string); mode != "" && mode != "default" {
+				b.WriteString(", mode=" + mode)
 			}
-			b.WriteString(", mode=" + mode)
 		} else {
 			// obfs belongs to the v4/v5 generation; v6 does not support it.
 			if m, _ := n.Extra["obfs_mode"].(string); m == "http" {
@@ -158,10 +156,12 @@ func surgeSSHLine(name string, ssh *SSHForward) string {
 }
 
 // snellVersionFor picks the snell version to write for a target client.
-// Surge speaks 4/5/6 natively. Every other Surge-syntax client caps out
-// at v4 — a v5 landing is dialed as v4 (the v5 wire protocol is
-// backward-compatible), and v6 has no v4 fallback at all, so it is
-// skipped. Returns 0 to mean "skip this node".
+// sing-box's snell v5 inbound intentionally omits Snell v5's QUIC Proxy Mode,
+// making its wire protocol identical to v4. Surge with version=5 automatically
+// enables QUIC Proxy Mode for QUIC/HTTP3 traffic, which fails against sing-box;
+// therefore v5 is always dialed as v4 across all clients (including Surge).
+// Snell v6 is only emitted for Surge; other Surge-syntax clients and mihomo
+// skip it (returns 0).
 func snellVersionFor(n Node, target string) int {
 	v, _ := n.Extra["snell_version"].(int)
 	if v == 0 {
@@ -173,13 +173,13 @@ func snellVersionFor(n Node, target string) int {
 			v = int(f)
 		}
 	}
-	if target == "surge" {
-		return v
-	}
 	switch v {
 	case 5:
 		return 4
 	case 6:
+		if target == "surge" {
+			return 6
+		}
 		return 0
 	}
 	return v

@@ -125,11 +125,16 @@ jobs:
         run: |
           set -euo pipefail
           # Strip leading "v" for the Version ldflag, matching upstream's
-          # calculate_version behaviour.
+          # calculate_version behaviour, and include upstream's release/LDFLAGS
+          # (e.g. -checklinkname=0 for oomkiller's go:linkname in Go 1.23+).
           ver_no_v="${VERSION#v}"
+          ldflags_shared=""
+          if [[ -f release/LDFLAGS ]]; then
+            ldflags_shared=$(cat release/LDFLAGS)
+          fi
           CGO_ENABLED=0 go build \
             -v -trimpath -tags "${BUILD_TAGS}" \
-            -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${ver_no_v}' -s -w -buildid=" \
+            -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=${ver_no_v}' ${ldflags_shared} -s -w -buildid=" \
             -o ../sing-box \
             ./cmd/sing-box
 

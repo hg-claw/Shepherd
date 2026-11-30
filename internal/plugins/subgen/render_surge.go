@@ -296,10 +296,7 @@ func (r *SurgeRenderer) render(im Intermediate, subURL, rulesetBase, target stri
 		return fmt.Sprintf("# General render error: %q\n[INVALID GENERAL\n", err.Error())
 	}
 	dnsRules := "PROTOCOL,DOH,Proxy"
-	if ruleAwareDNS(im) {
-		if target == "shadowrocket" {
-			return "# General render error: rule-aware DNS is supported only for Surge and Mihomo\n[INVALID GENERAL\n"
-		}
+	if ruleAwareDNS(im) && target != "shadowrocket" {
 		dnsRules = ""
 	}
 	if len(domesticRules) > 0 {
@@ -318,7 +315,7 @@ func (r *SurgeRenderer) render(im Intermediate, subURL, rulesetBase, target stri
 	if target == "shadowrocket" {
 		out = applyShadowrocketDNS(out)
 	}
-	if ruleAwareDNS(im) {
+	if ruleAwareDNS(im) && target != "shadowrocket" {
 		out, err = applyRuleAwareSurgeDNS(out)
 		if err != nil {
 			return fmt.Sprintf("# General render error: %q\n[INVALID GENERAL\n", err.Error())

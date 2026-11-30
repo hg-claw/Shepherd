@@ -102,10 +102,13 @@ func TestRuleAwareClashUsesNativeDirectResolverNotDomainScope(t *testing.T) {
 	}
 }
 
-func TestRuleAwareRejectsUnverifiedClientAndResolverRules(t *testing.T) {
+func TestRuleAwareShadowRocketFallbackAndRejectsResolverRules(t *testing.T) {
 	out := (&ShadowRocketRenderer{}).Render(Intermediate{DNSMode: DNSModeRuleAware}, "x", "")
-	if validateRenderedConfig(out, "shadowrocket") == nil {
-		t.Fatal("unverified client silently accepted rule-aware contract")
+	if err := validateRenderedConfig(out, "shadowrocket"); err != nil {
+		t.Fatalf("shadowrocket should fall back to standard DNS in rule-aware mode: %v", err)
+	}
+	if !strings.Contains(out, "dns-server = "+primaryDoH+"#proxy,"+backupDoH+"#proxy\n") {
+		t.Fatalf("shadowrocket missing fallback DNS config:\n%s", out)
 	}
 	out = (&SurgeRenderer{}).Render(Intermediate{DNSMode: DNSModeRuleAware, Rules: []Rule{{Match: "SCRIPT,maybe-resolving-script", Target: "Proxy"}}}, "x", "")
 	if validateRenderedConfig(out, "surge") == nil {

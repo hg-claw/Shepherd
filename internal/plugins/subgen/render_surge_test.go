@@ -260,7 +260,7 @@ func TestSurge_SnellV5(t *testing.T) {
 		Extra:    map[string]any{"snell_version": 5, "obfs_mode": "http"},
 	}
 	line := (&SurgeRenderer{}).proxyLine(n, "surge")
-	for _, want := range []string{"= snell,", "1.2.3.4", "8443", "psk=psk-abc", "version=5", "obfs=http"} {
+	for _, want := range []string{"= snell,", "1.2.3.4", "8443", "psk=psk-abc", "version=4", "obfs=http"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("surge line %q missing %q", line, want)
 		}
@@ -285,14 +285,22 @@ func TestSurge_SnellV6IncludesModeAndHasNoObfs(t *testing.T) {
 	}
 }
 
-func TestSurge_SnellV6DefaultsMode(t *testing.T) {
-	n := Node{
-		Name: "hk1", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
-		Password: "psk-abc", Extra: map[string]any{"snell_version": 6},
-	}
-	line := (&SurgeRenderer{}).proxyLine(n, "surge")
-	if !strings.Contains(line, "mode=default") {
-		t.Errorf("surge line %q missing default v6 mode", line)
+func TestSurge_SnellV6OmitsDefaultMode(t *testing.T) {
+	for _, extra := range []map[string]any{
+		{"snell_version": 6},
+		{"snell_version": 6, "mode": "default"},
+	} {
+		n := Node{
+			Name: "hk1", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
+			Password: "psk-abc", Extra: extra,
+		}
+		line := (&SurgeRenderer{}).proxyLine(n, "surge")
+		if !strings.Contains(line, "version=6") {
+			t.Errorf("surge line %q missing version=6", line)
+		}
+		if strings.Contains(line, "mode=") {
+			t.Errorf("surge line %q should omit default v6 mode", line)
+		}
 	}
 }
 

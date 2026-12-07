@@ -519,3 +519,126 @@ func TestClash_SkippedSnellNodeLeavesNoTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestClash_StripsSurgeOnlyCustomRuleParamsAndConvertsRuleSetURLs(t *testing.T) {
+	im := Intermediate{
+		Nodes: []Node{{Name: "n1", Protocol: "trojan", Server: "1.1.1.1", Port: 443, Password: "p", SNI: "s.com"}},
+		Rules: []Rule{
+			// Exact shapes produced by TemplatesTab's textToCustomRules when a user
+			// writes Surge-syntax rules with trailing options.
+			{Match: "DOMAIN-SUFFIX,example.test,Proxy", Target: "extended-matching"},
+			{Match: "DOMAIN,direct.test,DIRECT", Target: "pre-matching"},
+			{Match: "IP-CIDR,198.51.100.0/24,Proxy,extended-matching", Target: "no-resolve"},
+			{Match: "DOMAIN-SET,https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Shadowrocket/Advertising/Advertising_Domain.list,AdBlock", Target: "extended-matching"},
+			{Match: "RULE-SET,https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Surge/OpenAI/OpenAI.list,Proxy", Target: "extended-matching"},
+			// Collides with built-in "Netflix" provider in oix_clash.tmpl; must disambiguate.
+			{Match: "RULE-SET,https://fastly.jsdelivr.net/gh/dler-io/Rules@main/Surge/Surge%203/Provider/Media/Netflix.list,Netflix,extended-matching", Target: "update-interval=86400"},
+			// Arbitrary third-party .list URL stays text/classical and preserves no-resolve.
+			{Match: "RULE-SET,https://example.test/rules/custom.list,Proxy,extended-matching", Target: "no-resolve"},
+			// Repeated URL reuses the same provider without duplicate YAML keys.
+			{Match: "RULE-SET,https://example.test/rules/custom.list,DIRECT", Target: "extended-matching"},
+			// Non-URL RULE-SET keeps provider name and strips extended-matching.
+			{Match: "RULE-SET,LAN,DIRECT", Target: "extended-matching"},
+			// Logical rule with trailing Surge option.
+			{Match: "AND,((DOMAIN,a.test),(DST-PORT,443)),Proxy", Target: "extended-matching"},
+			// Surge-only DEVICE: rules must still be dropped even when followed by params.
+			{Match: "DOMAIN-SUFFIX,lan.test,DEVICE:HomeMac", Target: "extended-matching"},
+			{Match: "IP-CIDR,192.168.1.0/24,DEVICE:HomeMac", Target: "no-resolve"},
+		},
+	}
+
+	out := (&ClashRenderer{}).Render(im, "", DefaultRulesetBase)
+	if strings.HasPrefix(out, "# Clash render error:") {
+		t.Fatalf("unexpected render error:\n%s", out)
+	}
+	if err := validateRenderedConfig(out, "clash"); err != nil {
+		t.Fatalf("rendered config failed validation: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "extended-matching") || strings.Contains(out, "pre-matching") || strings.Contains(out, "update-interval") {
+		t.Fatalf("Surge-only rule parameters leaked into Clash output:\n%s", out)
+	}
+	if strings.Contains(out, "DEVICE:") {
+		t.Fatalf("DEVICE: rule leaked into Clash output:\n%s", out)
+	}
+
+	doc := decodeRenderedClash(t, out)
+	rawRules, _ := doc["rules"].([]any)
+	var gotRules []string
+	for _, r := range rawRules {
+		gotRules = append(gotRules, r.(string))
+	}
+	wantPrefix := []string{
+		"DOMAIN-SUFFIX,example.test,Proxy",
+		"AND,((NETWORK,udp),(DOMAIN-SUFFIX,example.test)),REJECT",
+		"DOMAIN,direct.test,DIRECT",
+		"IP-CIDR,198.51.100.0/24,Proxy,no-resolve",
+		"AND,((NETWORK,udp),(IP-CIDR,198.51.100.0/24,no-resolve)),REJECT",
+		"RULE-SET,Advertising_Domain,AdBlock",
+		"AND,((NETWORK,udp),(RULE-SET,Advertising_Domain)),REJECT",
+		"RULE-SET,OpenAI,Proxy",
+		"AND,((NETWORK,udp),(RULE-SET,OpenAI)),REJECT",
+		"RULE-SET,custom_Netflix,Netflix",
+		"AND,((NETWORK,udp),(RULE-SET,custom_Netflix)),REJECT",
+		"RULE-SET,custom,Proxy,no-resolve",
+		"AND,((NETWORK,udp),(RULE-SET,custom,no-resolve)),REJECT",
+		"RULE-SET,custom,DIRECT",
+		"RULE-SET,LAN,DIRECT",
+		"AND,((DOMAIN,a.test),(DST-PORT,443)),Proxy",
+		"AND,((NETWORK,udp),(AND,((DOMAIN,a.test),(DST-PORT,443)))),REJECT",
+	}
+	if len(gotRules) < len(wantPrefix) || !reflect.DeepEqual(gotRules[:len(wantPrefix)], wantPrefix) {
+		t.Fatalf("unexpected custom rules:\ngot:  %#v\nwant: %#v", gotRules[:min(len(gotRules), len(wantPrefix))], wantPrefix)
+	}
+
+	providers, _ := doc["rule-providers"].(map[string]any)
+	checkProvider := func(name, behavior, format, url string) {
+		t.Helper()
+		p, ok := providers[name].(map[string]any)
+		if !ok {
+			t.Fatalf("missing provider %q", name)
+		}
+		if p["behavior"] != behavior || p["format"] != format || p["url"] != url {
+			t.Errorf("provider %q = %#v, want behavior=%s format=%s url=%s", name, p, behavior, format, url)
+		}
+	}
+	checkProvider("Advertising_Domain", "domain", "yaml", "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Advertising/Advertising_Domain.yaml")
+	checkProvider("OpenAI", "classical", "yaml", "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/OpenAI/OpenAI.yaml")
+	checkProvider("custom_Netflix", "classical", "yaml", "https://fastly.jsdelivr.net/gh/dler-io/Rules@main/Clash/Provider/Media/Netflix.yaml")
+	checkProvider("custom", "classical", "text", "https://example.test/rules/custom.list")
+}
+
+func TestClash_StillRejectsUnknownCustomRuleParams(t *testing.T) {
+	for _, rl := range []Rule{
+		{Match: "DOMAIN,example.test,Proxy", Target: "unknown-option"},
+		{Match: "DOMAIN,example.test,Proxy", Target: "DIRECT"},
+	} {
+		out := (&ClashRenderer{}).Render(Intermediate{Rules: []Rule{rl}}, "", DefaultRulesetBase)
+		if !strings.HasPrefix(out, "# Clash render error:") {
+			t.Fatalf("expected fail-closed render error for %+v, got:\n%s", rl, out)
+		}
+	}
+}
+
+func TestService_PreviewSharedTemplateWithExtendedMatching(t *testing.T) {
+	svc := &Service{}
+	rulesJSON := `{"custom_rules":[
+		{"match":"DOMAIN-SUFFIX,a.test","policy":"Proxy"},
+		{"match":"DOMAIN-SUFFIX,b.test","policy":"Proxy"},
+		{"match":"DOMAIN-SUFFIX,c.test","policy":"Proxy"},
+		{"match":"RULE-SET,https://example.test/my.list,Proxy","policy":"extended-matching"}
+	]}`
+	clashOut, _, err := svc.PreviewTemplate(rulesJSON, "clash")
+	if err != nil {
+		t.Fatalf("clash preview failed: %v", err)
+	}
+	if strings.Contains(clashOut, "extended-matching") {
+		t.Fatalf("clash preview leaked extended-matching:\n%s", clashOut)
+	}
+	surgeOut, _, err := svc.PreviewTemplate(rulesJSON, "surge")
+	if err != nil {
+		t.Fatalf("surge preview failed: %v", err)
+	}
+	if !strings.Contains(surgeOut, "RULE-SET,https://example.test/my.list,Proxy,extended-matching") {
+		t.Fatalf("surge preview must retain extended-matching:\n%s", surgeOut)
+	}
+}

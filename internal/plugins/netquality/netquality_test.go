@@ -3,6 +3,7 @@ package netquality
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/mattn/go-sqlite3"
@@ -36,10 +37,10 @@ func TestMigrationsBothDriversLoad(t *testing.T) {
 	}
 }
 
-// TestSeedBuiltinTargets runs the full schema migration against an in-
-// memory sqlite, then exercises seedBuiltinTargets — including the
+// TestSyncTargetsIdempotent runs the full schema migration against an in-
+// memory sqlite, then exercises reconcileSyncedTargets — including the
 // idempotency property (second call MUST NOT duplicate rows).
-func TestSeedBuiltinTargets(t *testing.T) {
+func TestSyncTargetsIdempotent(t *testing.T) {
 	db := openTestDB(t)
 	for _, m := range New().Migrations(shepdb.DriverSQLite) {
 		if _, err := db.Exec(m.SQL); err != nil {
@@ -47,34 +48,38 @@ func TestSeedBuiltinTargets(t *testing.T) {
 		}
 	}
 
+	targets, _, _, _, err := parseZstaticResponse([]byte(sampleZstaticPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	ctx := context.Background()
-	if err := seedBuiltinTargets(ctx, db); err != nil {
-		t.Fatalf("first seed: %v", err)
+	if _, err := reconcileSyncedTargets(ctx, db, targets, time.Now().UTC()); err != nil {
+		t.Fatalf("first sync: %v", err)
 	}
 	var n1 int
 	if err := db.Get(&n1, `SELECT COUNT(*) FROM netquality_targets WHERE source='builtin'`); err != nil {
 		t.Fatal(err)
 	}
-	if n1 != len(builtinTargets) {
-		t.Errorf("after first seed: count=%d, want %d", n1, len(builtinTargets))
+	if n1 != len(targets) {
+		t.Errorf("after first sync: count=%d, want %d", n1, len(targets))
 	}
 
-	if err := seedBuiltinTargets(ctx, db); err != nil {
-		t.Fatalf("second seed: %v", err)
+	if _, err := reconcileSyncedTargets(ctx, db, targets, time.Now().UTC()); err != nil {
+		t.Fatalf("second sync: %v", err)
 	}
 	var n2 int
 	_ = db.Get(&n2, `SELECT COUNT(*) FROM netquality_targets WHERE source='builtin'`)
 	if n2 != n1 {
-		t.Errorf("second seed duplicated rows: %d → %d", n1, n2)
+		t.Errorf("second sync duplicated rows: %d → %d", n1, n2)
 	}
 
-	// Sanity: each ISP bucket has at least one entry. A future seed PR
-	// that accidentally drops e.g. "mobile" should fail here loudly.
-	for _, isp := range []string{"telecom", "unicom", "mobile", "overseas"} {
+	// Sanity: all three Chinese carriers have at least one synced entry.
+	for _, isp := range []string{"telecom", "unicom", "mobile"} {
 		var c int
 		_ = db.Get(&c, `SELECT COUNT(*) FROM netquality_targets WHERE isp=?`, isp)
 		if c == 0 {
-			t.Errorf("isp %q has zero seeded targets", isp)
+			t.Errorf("isp %q has zero synced targets", isp)
 		}
 	}
 }

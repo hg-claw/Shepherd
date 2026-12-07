@@ -1,65 +1,93 @@
 // Package netquality is the network-quality-probes plugin. It defines
-// per-server ping targets and lets the agent's sampler poll them on a
-// per-server cadence, then exposes the aggregated results through both
+// per-server probe targets (synced periodically from zstaticcdn.com plus
+// admin-defined custom targets) and lets the agent's sampler poll them on
+// a per-server cadence, then exposes the aggregated results through both
 // admin endpoints and the public wall.
-//
-// This package owns the SCHEMA + REST + builtin seed list. The agent-
-// side ping loop lives under internal/agent/netqualitysampler (added in
-// the follow-up PR); the read/rollup background job lives under
-// internal/telemetrysvc (also follow-up).
 package netquality
 
 import (
 	"context"
+	"log"
+	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
+	"github.com/hg-claw/Shepherd/internal/agentapi"
 	shepdb "github.com/hg-claw/Shepherd/internal/db"
 	"github.com/hg-claw/Shepherd/internal/plugins"
 )
 
 type Plugin struct {
-	deps plugins.Deps // captured in RegisterRoutes; routes.go reads it
+	deps   plugins.Deps // captured in RegisterRoutes; routes.go reads it
+	syncMu sync.Mutex
+	syncer *NodeSyncer
 }
 
 func New() *Plugin { return &Plugin{} }
 
-func init() { plugins.Register(New()) }
+var defaultPlugin = New()
+
+func init() { plugins.Register(defaultPlugin) }
 
 func (p *Plugin) Meta() plugins.Meta                                  { return meta() }
 func (p *Plugin) Migrations(driver shepdb.Driver) []plugins.Migration { return loadMigrations(driver) }
 
-// OnEnable seeds builtin targets if the catalog is empty. We do NOT
-// re-seed when rows already exist — admins may have disabled or even
-// (in a future migration) hard-deleted builtin entries, and we don't
-// want to undo their choices. Seeding on first enable is enough.
-func (p *Plugin) OnEnable(ctx context.Context, deps plugins.Deps) error {
-	return seedBuiltinTargets(ctx, deps.DB)
+// Syncer returns the plugin's NodeSyncer, lazily creating one bound to the
+// plugin's deps. Safe for concurrent calls from HTTP handlers and the
+// server's background loop.
+func (p *Plugin) Syncer() *NodeSyncer {
+	p.syncMu.Lock()
+	defer p.syncMu.Unlock()
+	if p.syncer == nil {
+		p.syncer = &NodeSyncer{}
+	}
+	if p.syncer.DB == nil && p.deps.DB != nil {
+		p.syncer.DB = p.deps.DB
+	}
+	if p.syncer.HubSend == nil && p.deps.HubSend != nil {
+		p.syncer.HubSend = p.deps.HubSend
+	}
+	return p.syncer
 }
 
-func (p *Plugin) OnDisable(_ context.Context, _ plugins.Deps) error { return nil }
+// DefaultSyncer configures and returns the registered plugin's NodeSyncer so
+// cmd/server can run its periodic refresh loop while HTTP routes report the
+// same live sync status.
+func DefaultSyncer(
+	db *sqlx.DB,
+	sendFn func(serverID int64, env agentapi.Envelope) error,
+	enabled func() bool,
+) *NodeSyncer {
+	s := defaultPlugin.Syncer()
+	defaultPlugin.syncMu.Lock()
+	s.DB = db
+	s.HubSend = sendFn
+	s.Enabled = enabled
+	defaultPlugin.syncMu.Unlock()
+	return s
+}
 
-// RegisterRoutes is defined in routes.go (kept separate to give the REST
-// surface its own file once it grew past a few endpoints).
+// OnEnable triggers an immediate sync from zstaticcdn.com so the target
+// catalog is populated right away. A transient upstream fetch failure is
+// logged but does not block enabling the plugin — the periodic NodeSyncer
+// and the manual Sync button will retry.
+func (p *Plugin) OnEnable(ctx context.Context, deps plugins.Deps) error {
+	p.syncMu.Lock()
+	if p.syncer == nil {
+		p.syncer = &NodeSyncer{}
+	}
+	p.syncer.DB = deps.DB
+	p.syncer.HubSend = deps.HubSend
+	s := p.syncer
+	p.syncMu.Unlock()
 
-// seedBuiltinTargets inserts the canonical target list once. Idempotent
-// via UNIQUE(source, host) — re-running is a no-op.
-func seedBuiltinTargets(ctx context.Context, db *sqlx.DB) error {
-	now := time.Now().UTC()
-	for _, t := range builtinTargets {
-		// Postgres-friendly placeholders ($N) work in sqlite too; bare
-		// "?" would fail on postgres (see project history: postgres
-		// placeholder sweep landed in v0.7.10).
-		_, err := db.ExecContext(ctx, `
-			INSERT INTO netquality_targets
-			  (source, isp, region, label, host, enabled, created_at)
-			VALUES ('builtin', $1, $2, $3, $4, true, $5)
-			ON CONFLICT (source, host) DO NOTHING`,
-			t.ISP, t.Region, t.Label, t.Host, now)
-		if err != nil {
-			return err
-		}
+	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err := s.SyncNow(syncCtx); err != nil {
+		log.Printf("netquality OnEnable: initial zstaticcdn sync failed (will retry periodically): %v", err)
 	}
 	return nil
 }
+
+func (p *Plugin) OnDisable(_ context.Context, _ plugins.Deps) error { return nil }

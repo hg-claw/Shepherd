@@ -3,6 +3,7 @@ package netqualitysampler
 import (
 	"context"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -235,5 +236,68 @@ func TestDurationMs_SubMillisecondPrecision(t *testing.T) {
 		if got := durationMs(c.in); got != c.want {
 			t.Errorf("durationMs(%v) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+func TestSplitHostPort(t *testing.T) {
+	valid := []struct {
+		in   string
+		host string
+		port string
+	}{
+		{"bj-ct-v4.ip.zstaticcdn.com:80", "bj-ct-v4.ip.zstaticcdn.com", "80"},
+		{"sn-xian-cm-v4.ip.zstaticcdn.com:443", "sn-xian-cm-v4.ip.zstaticcdn.com", "443"},
+		{"127.0.0.1:8080", "127.0.0.1", "8080"},
+		{"[::1]:443", "::1", "443"},
+	}
+	for _, tc := range valid {
+		h, p, ok := splitHostPort(tc.in)
+		if !ok || h != tc.host || p != tc.port {
+			t.Errorf("splitHostPort(%q) = (%q,%q,%v), want (%q,%q,true)", tc.in, h, p, ok, tc.host, tc.port)
+		}
+	}
+	invalid := []string{"1.1.1.1", "example.com", "2001:db8::1", "host:0", "host:70000", "host:abc", ":80"}
+	for _, in := range invalid {
+		if _, _, ok := splitHostPort(in); ok {
+			t.Errorf("splitHostPort(%q) = ok, want false", in)
+		}
+	}
+}
+
+func TestDoPing_TCPTarget_OKAndClosed(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	st, err := doPing(context.Background(), addr, 3, 5*time.Second)
+	if err != nil {
+		t.Fatalf("doPing TCP open port: %v", err)
+	}
+	if st.PacketsSent != 3 || st.PacketsRecv != 3 {
+		t.Fatalf("TCP open stats = %+v, want 3/3", st)
+	}
+	if st.MinRtt <= 0 || st.MaxRtt < st.MinRtt || st.AvgRtt < st.MinRtt {
+		t.Fatalf("unexpected TCP RTTs: %+v", st)
+	}
+
+	// Close the listener so connections are refused → 100% loss, not error.
+	_ = ln.Close()
+	stClosed, err := doPing(context.Background(), addr, 2, 3*time.Second)
+	if err != nil {
+		t.Fatalf("doPing TCP closed port returned error %v, want 0-recv stats", err)
+	}
+	if stClosed.PacketsSent != 2 || stClosed.PacketsRecv != 0 {
+		t.Fatalf("TCP closed stats = %+v, want 2/0", stClosed)
 	}
 }

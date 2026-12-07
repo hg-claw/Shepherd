@@ -24,10 +24,12 @@ func (p *Plugin) RegisterRoutes(mux plugins.Mux, deps plugins.Deps) {
 	p.deps = deps
 
 	// Targets catalog. List, create, patch (enable/disable + label tweak),
-	// delete (custom only — builtin rows are disabled via PATCH instead so
-	// historical samples still resolve a label).
+	// delete (custom only — synced rows are disabled via PATCH instead so
+	// historical samples still resolve a label), plus zstaticcdn sync.
 	mux.HandleFunc("GET /targets", p.listTargets)
 	mux.HandleFunc("POST /targets", p.createCustomTarget)
+	mux.HandleFunc("POST /targets/sync", p.syncTargets)
+	mux.HandleFunc("GET /targets/sync-status", p.getSyncStatus)
 	mux.HandleFunc("PATCH /targets/{id}", p.patchTarget)
 	mux.HandleFunc("DELETE /targets/{id}", p.deleteCustomTarget)
 
@@ -174,6 +176,19 @@ func (p *Plugin) deleteCustomTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	p.pushAllEnabledHosts(r.Context())
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (p *Plugin) syncTargets(w http.ResponseWriter, r *http.Request) {
+	res, err := p.Syncer().SyncNow(r.Context())
+	if err != nil {
+		writeErr(w, 502, err)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+func (p *Plugin) getSyncStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, 200, p.Syncer().Status())
 }
 
 type hostRow struct {

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Search } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import {
   listHostTargets,
@@ -39,6 +41,7 @@ export default function HostTargetsDialog({ open, onOpenChange, serverID, server
 
   // Local edits land into selectedIDs; we PUT the set on Save.
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [search, setSearch] = useState('')
   // Sync local state from server data once on each open.
   useEffect(() => {
     if (q.data) {
@@ -47,14 +50,23 @@ export default function HostTargetsDialog({ open, onOpenChange, serverID, server
   }, [q.data])
 
   const grouped = useMemo(() => {
+    const query = search.trim().toLowerCase()
     const m = new Map<NetqualityISP, HostTargetRow[]>()
     for (const r of q.data ?? []) {
+      if (
+        query &&
+        !r.region.toLowerCase().includes(query) &&
+        !r.label.toLowerCase().includes(query) &&
+        !r.host.toLowerCase().includes(query)
+      ) {
+        continue
+      }
       const arr = m.get(r.isp) ?? []
       arr.push(r)
       m.set(r.isp, arr)
     }
     return m
-  }, [q.data])
+  }, [q.data, search])
 
   const save = useMutation({
     mutationFn: () => updateHostTargets(serverID, Array.from(selected)),
@@ -105,6 +117,18 @@ export default function HostTargetsDialog({ open, onOpenChange, serverID, server
             <div className="text-xs text-muted-foreground">
               {t('netquality.host_targets.description', 'Pick which targets this server should ping. Disabling a target here just opts THIS host out — the catalog stays unchanged.')}
             </div>
+
+            {(q.data ?? []).length > 0 && (
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  className="h-8 pl-8 text-xs"
+                  placeholder={t('netquality.targets.search_placeholder', 'Search region, label or host…')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+            )}
 
             {(q.data ?? []).length === 0 && (
               <div className="text-xs text-muted-foreground">

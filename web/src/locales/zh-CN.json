@@ -816,7 +816,7 @@
       "targets": "暂无目标配置。"
     },
     "hosts": {
-      "description_pre": "在服务器上启用 netquality 探测后，可选择 agent 运行 ping 探测的间隔。默认使用内置目标；如需管理目标列表，请前往",
+      "description_pre": "在服务器上启用 netquality 探测后，可选择 agent 运行探测的间隔。默认使用从 zstaticcdn.com 定时同步的三网节点；如需管理目标列表，请前往",
       "description_targets_tab": "目标",
       "description_post": "标签页。",
       "server": "服务器",
@@ -837,7 +837,7 @@
       }
     },
     "targets": {
-      "description": "可开关采样的目标。内置条目可禁用（历史数据保留）但不能删除；自定义条目仅作用于本次安装。",
+      "description": "节点由服务端定时从 zstaticcdn.com 同步（默认启用三网省级 TCP :80 节点，市级 :443 节点可按需开启）。同步节点可禁用（保留历史）不可删除；自定义目标同时支持 ICMP（IP/域名）与 TCPing（host:port）。",
       "region": "地区",
       "label": "标签",
       "host": "主机",
@@ -845,9 +845,23 @@
       "enabled": "启用",
       "add_toast": "已添加",
       "removed_toast": "已移除",
+      "sync_source": "节点数据源",
+      "sync_cadence": "每 {{hours}} 小时自动同步",
+      "last_sync": "上次同步",
+      "sync_now": "立即同步",
+      "sync_toast": "已同步 {{total}} 个节点（新增 {{added}} / 更新 {{updated}} / 下线 {{retired}}）",
+      "filter_enabled": "已启用",
+      "filter_province": "省级节点",
+      "filter_city": "市级节点",
+      "filter_custom": "自定义",
+      "filter_all": "全部",
+      "search_placeholder": "搜索地区、标签或主机…",
+      "no_match": "当前筛选条件下没有匹配的目标。",
+      "source_province": "zstatic · 省级",
+      "source_city": "zstatic · 市级",
       "region_placeholder": "地区（如 HK）",
       "label_placeholder": "标签（如 My VPS）",
-      "host_placeholder": "主机或 IP",
+      "host_placeholder": "主机、IP 或 host:port",
       "add_custom": "添加自定义"
     },
     "results": {

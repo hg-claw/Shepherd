@@ -54,37 +54,36 @@ func (r *ClashRenderer) Render(im Intermediate, _ string, _ string) string {
 	}
 	nodeList := strings.Join(quoted, ", ")
 
-	// {{CUSTOM_RULES}} + {{CUSTOM_PROVIDERS}}: custom rules; DOMAIN-SET → provider.
+	out := filterClashGroups(templates.Clash, disabledServiceSet(im.DisabledGroups))
+
+	// {{CUSTOM_RULES}} + {{CUSTOM_PROVIDERS}}: custom rules; DOMAIN-SET and
+	// URL-based RULE-SET → rule-providers, and Surge-only trailing rule options
+	// (such as extended-matching) are stripped for Clash/Mihomo compatibility.
 	// im.Rules carries only the user's custom rules (Match/Target); the fixed
 	// template owns the dler.io rule-sets and the catch-all, so Ruleset/Native/
 	// Final on a Rule are not reachable here. Providers are emitted in first-seen
-	// rule order (a map only de-dupes) so the output is deterministic.
+	// rule order (maps only de-dupe) so the output is deterministic.
+	builtinProviders := clashBuiltinProviderNames(out)
 	seen := map[string]bool{}
+	domainSetProviders := map[string]string{} // url → provider name
+	ruleSetProviders := map[string]string{}   // url → provider name
 	var crules, cproviders strings.Builder
 	for _, rl := range im.Rules {
-		if strings.HasPrefix(rl.Target, "DEVICE:") {
-			continue
-		}
 		if rl.Final {
+			if strings.HasPrefix(strings.TrimSpace(rl.Target), "DEVICE:") {
+				continue
+			}
 			crules.WriteString("    - 'MATCH," + rl.Target + "'\n")
 			continue
 		}
-		if u, ok := domainSetURL(rl.Match); ok {
-			url := clashDomainSetURL(u)
-			name := domainSetName(url)
-			if !seen[name] {
-				seen[name] = true
-				format := "yaml"
-				if !strings.HasSuffix(url, ".yaml") && !strings.HasSuffix(url, ".yml") {
-					format = "text"
-				}
-				fmt.Fprintf(&cproviders, "    %s: { type: http, behavior: domain, format: %s, url: '%s', path: ./ruleset/%s, interval: 86400 }\n",
-					name, format, url, name)
-			}
-			crules.WriteString("    - 'RULE-SET," + name + "," + rl.Target + "'\n")
-		} else {
-			crules.WriteString("    - '" + rl.Match + "," + rl.Target + "'\n")
+		ruleLine, prov, keep := clashCustomRule(rl, builtinProviders, seen, domainSetProviders, ruleSetProviders)
+		if !keep {
+			continue
 		}
+		if prov != "" {
+			cproviders.WriteString(prov)
+		}
+		crules.WriteString("    - '" + ruleLine + "'\n")
 	}
 
 	// {{CUSTOM_GROUPS}}: custom groups as proxy-group list items.
@@ -110,7 +109,6 @@ func (r *ClashRenderer) Render(im Intermediate, _ string, _ string) string {
 	if err != nil {
 		return fmt.Sprintf("# Clash render error: %q\n!shepherd-render-error [\n", err.Error())
 	}
-	out := filterClashGroups(templates.Clash, disabledServiceSet(im.DisabledGroups))
 	out = strings.ReplaceAll(out, "{{DOMESTIC_DNS_POLICY}}", domesticDNSClashPolicy(domesticRules))
 	out = strings.ReplaceAll(out, "{{PROXIES}}", strings.TrimRight(proxies.String(), "\n"))
 	if nodeList == "" {
@@ -296,27 +294,218 @@ func clashProviderKey(line string) (string, bool) {
 	return strings.Trim(strings.TrimSpace(t[:i]), "'"), true
 }
 
-// domainSetURL returns the list URL of a "DOMAIN-SET,<url>" custom rule, or
-// ("", false) for any other custom rule. Case-insensitive on the directive.
-func domainSetURL(match string) (string, bool) {
-	m := strings.TrimSpace(match)
-	const p = "DOMAIN-SET,"
-	if len(m) < len(p) || !strings.EqualFold(m[:len(p)], p) {
-		return "", false
+// clashBuiltinProviderNames extracts the rule-provider keys present in the
+// (already filtered) Clash template so custom RULE-SET URLs can avoid colliding
+// with built-in provider names.
+func clashBuiltinProviderNames(tmpl string) map[string]bool {
+	names := map[string]bool{}
+	section := ""
+	for _, line := range strings.Split(tmpl, "\n") {
+		if h, ok := clashTopKey(line); ok {
+			section = h
+			continue
+		}
+		if section == "rule-providers" {
+			if key, ok := clashProviderKey(line); ok {
+				names[key] = true
+			}
+		}
 	}
-	url := strings.TrimSpace(m[len(p):])
-	if url == "" {
-		return "", false
+	return names
+}
+
+// isSurgeOnlyRuleParam reports whether param is a Surge-specific trailing rule
+// option that has no Clash/Mihomo equivalent. Stripping these lets shared
+// cross-format custom_rules (e.g. with ",extended-matching") render cleanly for
+// Clash while keeping unknown/malformed parameters rejected by guardClashUDP.
+func isSurgeOnlyRuleParam(param string) bool {
+	p := strings.ToLower(strings.TrimSpace(param))
+	switch p {
+	case "extended-matching", "pre-matching", "force-remote-dns":
+		return true
 	}
-	return url, true
+	if k, _, ok := strings.Cut(p, "="); ok {
+		switch strings.TrimSpace(k) {
+		case "update-interval", "notification-text", "notification-interval":
+			return true
+		}
+	}
+	return false
+}
+
+func isHTTPURL(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// clashRuleSetURL rewrites known Surge/Shadowrocket RULE-SET URLs (blackmatrix7
+// and dler-io) to their Clash YAML equivalents. Arbitrary third-party URLs are
+// left unchanged so Mihomo can load them as text classical providers.
+func clashRuleSetURL(u string) string {
+	rewritten := false
+	switch {
+	case strings.Contains(u, "/rule/Surge/"):
+		u = strings.Replace(u, "/rule/Surge/", "/rule/Clash/", 1)
+		rewritten = true
+	case strings.Contains(u, "/rule/Shadowrocket/"):
+		u = strings.Replace(u, "/rule/Shadowrocket/", "/rule/Clash/", 1)
+		rewritten = true
+	case strings.Contains(u, "/Surge/Surge%203/"):
+		u = strings.Replace(u, "/Surge/Surge%203/", "/Clash/", 1)
+		rewritten = true
+	case strings.Contains(u, "/Surge/Surge 3/"):
+		u = strings.Replace(u, "/Surge/Surge 3/", "/Clash/", 1)
+		rewritten = true
+	}
+	if rewritten && strings.HasSuffix(u, ".list") {
+		u = strings.TrimSuffix(u, ".list") + ".yaml"
+	}
+	return u
+}
+
+func uniqueCustomProviderName(base string, builtin, used map[string]bool) string {
+	if !builtin[base] && !used[base] {
+		return base
+	}
+	candidate := "custom_" + base
+	if !builtin[candidate] && !used[candidate] {
+		return candidate
+	}
+	for i := 2; ; i++ {
+		candidate = fmt.Sprintf("custom_%s_%d", base, i)
+		if !builtin[candidate] && !used[candidate] {
+			return candidate
+		}
+	}
+}
+
+// clashCustomRule converts one cross-format custom rule into its Clash rule
+// line and optional rule-provider definition. Returns keep=false for Surge-only
+// DEVICE: rules.
+func clashCustomRule(rl Rule, builtinProviders, seen map[string]bool, domainSetProviders, ruleSetProviders map[string]string) (ruleLine, providerLine string, keep bool) {
+	raw := rl.Match + "," + rl.Target
+	kind, _, _ := strings.Cut(raw, ",")
+	kindUpper := strings.ToUpper(strings.TrimSpace(kind))
+
+	switch kindUpper {
+	case "MATCH":
+		if strings.HasPrefix(strings.TrimSpace(rl.Target), "DEVICE:") {
+			return "", "", false
+		}
+		return raw, "", true
+	case "AND", "OR", "NOT":
+		// Logical expressions can contain commas; strip any Surge-only trailing
+		// options that appear after the policy (which follows the closing ')').
+		trimmed := strings.TrimSpace(raw)
+		for {
+			last := strings.LastIndexByte(trimmed, ',')
+			if last < 0 {
+				break
+			}
+			before := strings.TrimSpace(trimmed[:last])
+			after := strings.TrimSpace(trimmed[last+1:])
+			if strings.HasSuffix(before, ")") || !isSurgeOnlyRuleParam(after) {
+				break
+			}
+			trimmed = before
+		}
+		if last := strings.LastIndexByte(trimmed, ','); last >= 0 {
+			if strings.HasPrefix(strings.TrimSpace(trimmed[last+1:]), "DEVICE:") {
+				return "", "", false
+			}
+		}
+		return trimmed, "", true
+	case "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
+		// Regex payloads can contain commas (e.g. {1,3}); the policy is after
+		// the final comma.
+		if last := strings.LastIndexByte(raw, ','); last >= 0 {
+			if strings.HasPrefix(strings.TrimSpace(raw[last+1:]), "DEVICE:") {
+				return "", "", false
+			}
+		}
+		return raw, "", true
+	}
+
+	fields := strings.Split(raw, ",")
+	if len(fields) < 3 {
+		if strings.HasPrefix(strings.TrimSpace(rl.Target), "DEVICE:") {
+			return "", "", false
+		}
+		return raw, "", true
+	}
+
+	matcher := strings.TrimSpace(fields[0])
+	payload := strings.TrimSpace(fields[1])
+	policy := strings.TrimSpace(fields[2])
+	if strings.HasPrefix(policy, "DEVICE:") {
+		return "", "", false
+	}
+
+	var clashParams []string
+	for _, param := range fields[3:] {
+		p := strings.TrimSpace(param)
+		if isSurgeOnlyRuleParam(p) {
+			continue
+		}
+		clashParams = append(clashParams, p)
+	}
+
+	appendParams := func(base string) string {
+		for _, p := range clashParams {
+			base += "," + p
+		}
+		return base
+	}
+
+	if kindUpper == "DOMAIN-SET" && payload != "" {
+		url := clashDomainSetURL(payload)
+		name, ok := domainSetProviders[url]
+		if !ok {
+			name = domainSetName(url)
+			if seen[name] {
+				name = uniqueCustomProviderName(name, builtinProviders, seen)
+			}
+			seen[name] = true
+			domainSetProviders[url] = name
+			format := "yaml"
+			lowerURL := strings.ToLower(url)
+			if !strings.HasSuffix(lowerURL, ".yaml") && !strings.HasSuffix(lowerURL, ".yml") {
+				format = "text"
+			}
+			providerLine = fmt.Sprintf("    %s: { type: http, behavior: domain, format: %s, url: '%s', path: ./ruleset/%s, interval: 86400 }\n",
+				name, format, url, name)
+		}
+		return appendParams("RULE-SET," + name + "," + policy), providerLine, true
+	}
+
+	if kindUpper == "RULE-SET" && isHTTPURL(payload) {
+		url := clashRuleSetURL(payload)
+		name, ok := ruleSetProviders[url]
+		if !ok {
+			name = uniqueCustomProviderName(domainSetName(url), builtinProviders, seen)
+			seen[name] = true
+			ruleSetProviders[url] = name
+			format := "yaml"
+			lowerURL := strings.ToLower(url)
+			if !strings.HasSuffix(lowerURL, ".yaml") && !strings.HasSuffix(lowerURL, ".yml") {
+				format = "text"
+			}
+			providerLine = fmt.Sprintf("    %s: { type: http, behavior: classical, format: %s, url: '%s', path: ./ruleset/%s, interval: 86400 }\n",
+				name, format, url, name)
+		}
+		return appendParams("RULE-SET," + name + "," + policy), providerLine, true
+	}
+
+	return appendParams(matcher + "," + payload + "," + policy), "", true
 }
 
 // clashDomainSetURL rewrites a Surge/ShadowRocket DOMAIN-SET list URL to its
 // Clash equivalent (best-effort): blackmatrix7 ships the Clash variant under
-// rule/Clash/<...>_Domain.yaml. A URL without the /rule/Shadowrocket/ segment is
-// left unchanged (the operator owns non-blackmatrix7 URLs).
+// rule/Clash/<...>_Domain.yaml. A URL without the /rule/Shadowrocket/ or
+// /rule/Surge/ segment is left unchanged (the operator owns non-blackmatrix7 URLs).
 func clashDomainSetURL(u string) string {
 	u = strings.Replace(u, "/rule/Shadowrocket/", "/rule/Clash/", 1)
+	u = strings.Replace(u, "/rule/Surge/", "/rule/Clash/", 1)
 	if strings.HasSuffix(u, ".list") {
 		u = strings.TrimSuffix(u, ".list") + ".yaml"
 	}

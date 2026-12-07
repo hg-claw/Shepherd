@@ -1,29 +1,22 @@
-// Package netqualitysampler runs periodic ICMP probes against a
+// Package netqualitysampler runs periodic ICMP or TCP probes against a
 // server-pushed target list and emits NetqualityBatch envelopes back to
 // the server. It's the agent-side half of the netquality plugin; the
 // catalog + ingest + rollup live server-side under
 // internal/plugins/netquality and internal/telemetrysvc.
 //
-// Probe implementation: github.com/prometheus-community/pro-bing's
-// native Go ICMP — NOT a shell-out to ping(1). The shell-out path was
-// tried first (PR #54..#59) and failed for two unrelated reasons in
-// production:
-//   - Some hosts have ping(1) localised (LC_ALL=C wasn't enough on the
-//     reporter's box — busybox builds ignore LANG/LC env vars).
-//   - The output parser was English-only, so a slightly different ping
-//     binary (iputils vs busybox vs s6's variant) silently produced
-//     status="error" rows that gave operators nothing to investigate.
-//
-// Going native sidesteps both: pro-bing constructs and decodes ICMP
-// packets itself, returns a typed *Statistics, and surfaces a real
-// Go error when the OS refuses (most often EPERM with no CAP_NET_RAW
-// and an unset ping_group_range — diagnostics for that case land in
-// the probe log line below).
+// Targets formatted as "host:port" (e.g. zstaticcdn.com nodes on :80/:443)
+// use TCP handshake timing (TCPing), which works reliably against CDN/edge
+// nodes that drop ICMP and requires no raw-socket privileges. Bare IP or
+// hostname targets without a port continue to use native Go ICMP via
+// github.com/prometheus-community/pro-bing.
 package netqualitysampler
 
 import (
 	"context"
 	"log"
+	"math"
+	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -46,6 +39,16 @@ const defaultPingCount = 10
 // pacing itself; this is the total wall clock budget after which we
 // take whatever stats we have.
 const defaultPingTimeout = 12 * time.Second
+
+// TCPing burst parameters for host:port targets (such as zstaticcdn.com
+// provincial :80 and city :443 endpoints). 5 sequential TCP handshakes
+// with 150ms spacing give accurate min/avg/max/jitter/loss in ~1s per
+// healthy target, letting 90+ targets complete in seconds at 16x fan-out.
+const (
+	defaultTCPPingCount   = 5
+	defaultTCPDialTimeout = 2 * time.Second
+	defaultTCPInterval    = 150 * time.Millisecond
+)
 
 // Sampler runs the per-target ICMP loop. The server pushes a config via
 // SetConfig — until then Run is a no-op (no targets → no work).
@@ -214,11 +217,137 @@ func (s *Sampler) exec() func(context.Context, string, int, time.Duration) (*pro
 	return doPing
 }
 
-// doPing runs the actual ICMP burst via pro-bing. Privileged mode uses
+// doPing dispatches a probe burst: targets with an explicit "host:port"
+// run TCP handshake probes (TCPing); bare IPs/hostnames run ICMP via
+// pro-bing.
+func doPing(ctx context.Context, host string, count int, timeout time.Duration) (*probeStats, error) {
+	if h, port, ok := splitHostPort(host); ok {
+		tcpCount := count
+		if tcpCount <= 0 || tcpCount > defaultTCPPingCount {
+			tcpCount = defaultTCPPingCount
+		}
+		return doTCPPing(ctx, h, port, tcpCount, timeout)
+	}
+	return doICMPPing(ctx, host, count, timeout)
+}
+
+// splitHostPort reports whether target is a valid "host:port" pair with a
+// numeric TCP port in [1, 65535]. Bare IPv6 addresses without brackets
+// return ok=false so they continue to go through ICMP.
+func splitHostPort(target string) (host, port string, ok bool) {
+	h, p, err := net.SplitHostPort(target)
+	if err != nil || h == "" || p == "" {
+		return "", "", false
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", false
+	}
+	return h, p, true
+}
+
+// doTCPPing resolves host once (so DNS latency is excluded from RTT), then
+// performs `count` TCP handshakes to the resolved IP:port and aggregates
+// min/avg/max/stddev RTT and loss.
+func doTCPPing(ctx context.Context, host, port string, count int, timeout time.Duration) (*probeStats, error) {
+	if count <= 0 {
+		count = defaultTCPPingCount
+	}
+	if timeout <= 0 {
+		timeout = defaultPingTimeout
+	}
+	burstCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// Resolve hostname once up front so DNS time does not inflate probe #1.
+	addrIP := host
+	if net.ParseIP(host) == nil {
+		ips, err := net.DefaultResolver.LookupIPAddr(burstCtx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		// Prefer IPv4 when available (zstaticcdn -v4 hosts resolve to A records).
+		addrIP = ips[0].IP.String()
+		for _, ip := range ips {
+			if ip.IP.To4() != nil {
+				addrIP = ip.IP.String()
+				break
+			}
+		}
+	}
+	dialAddr := net.JoinHostPort(addrIP, port)
+
+	rtts := make([]time.Duration, 0, count)
+	sent := 0
+	for i := 0; i < count; i++ {
+		if burstCtx.Err() != nil {
+			break
+		}
+		dialCtx, dialCancel := context.WithTimeout(burstCtx, defaultTCPDialTimeout)
+		d := net.Dialer{}
+		t0 := time.Now()
+		conn, err := d.DialContext(dialCtx, "tcp", dialAddr)
+		rtt := time.Since(t0)
+		dialCancel()
+		sent++
+		if err == nil {
+			_ = conn.Close()
+			rtts = append(rtts, rtt)
+		}
+		if i < count-1 {
+			select {
+			case <-burstCtx.Done():
+			case <-time.After(defaultTCPInterval):
+			}
+		}
+	}
+
+	if ctx.Err() != nil && sent == 0 {
+		return nil, ctx.Err()
+	}
+
+	st := &probeStats{
+		PacketsSent: sent,
+		PacketsRecv: len(rtts),
+	}
+	if len(rtts) == 0 {
+		return st, nil
+	}
+
+	var sum int64
+	minRtt, maxRtt := rtts[0], rtts[0]
+	for _, r := range rtts {
+		sum += r.Nanoseconds()
+		if r < minRtt {
+			minRtt = r
+		}
+		if r > maxRtt {
+			maxRtt = r
+		}
+	}
+	avgNs := float64(sum) / float64(len(rtts))
+	var sqDiff float64
+	for _, r := range rtts {
+		diff := float64(r.Nanoseconds()) - avgNs
+		sqDiff += diff * diff
+	}
+	stdDevNs := math.Sqrt(sqDiff / float64(len(rtts)))
+
+	st.AvgRtt = time.Duration(avgNs)
+	st.MinRtt = minRtt
+	st.MaxRtt = maxRtt
+	st.StdDevRtt = time.Duration(stdDevNs)
+	return st, nil
+}
+
+// doICMPPing runs the actual ICMP burst via pro-bing. Privileged mode uses
 // SOCK_RAW (needs CAP_NET_RAW); the agent runs as root under its
 // systemd unit so this is the natural fit. On hosts that drop the
 // capability the operator's signal is the EPERM in probe's log line.
-func doPing(ctx context.Context, host string, count int, timeout time.Duration) (*probeStats, error) {
+func doICMPPing(ctx context.Context, host string, count int, timeout time.Duration) (*probeStats, error) {
 	p, err := probing.NewPinger(host)
 	if err != nil {
 		return nil, err

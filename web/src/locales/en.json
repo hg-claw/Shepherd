@@ -797,7 +797,7 @@
       "targets": "No targets configured yet."
     },
     "hosts": {
-      "description_pre": "Enable the netquality probe on a server, then pick how often the agent should run the ping burst. Builtin targets are used; manage the catalog under the",
+      "description_pre": "Enable the netquality probe on a server, then pick how often the agent should run probes. Nodes synced from zstaticcdn.com are used by default; manage the catalog under the",
       "description_targets_tab": "Targets",
       "description_post": "tab.",
       "server": "Server",
@@ -818,7 +818,7 @@
       }
     },
     "targets": {
-      "description": "Toggle which destinations are sampled. Builtin entries can be disabled (history stays intact) but not deleted. Custom entries are scoped to your install.",
+      "description": "Targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes can be enabled on demand). Synced entries can be disabled without losing history; custom entries support ICMP (IP/host) or TCPing (host:port).",
       "region": "Region",
       "label": "Label",
       "host": "Host",
@@ -826,9 +826,23 @@
       "enabled": "Enabled",
       "add_toast": "Added",
       "removed_toast": "Removed",
+      "sync_source": "Node source",
+      "sync_cadence": "Auto-sync every {{hours}}h",
+      "last_sync": "Last sync",
+      "sync_now": "Sync now",
+      "sync_toast": "Synced {{total}} nodes (+{{added}} / ~{{updated}} / -{{retired}})",
+      "filter_enabled": "Enabled",
+      "filter_province": "Province",
+      "filter_city": "City",
+      "filter_custom": "Custom",
+      "filter_all": "All",
+      "search_placeholder": "Search region, label or host…",
+      "no_match": "No targets match the current filter.",
+      "source_province": "zstatic",
+      "source_city": "zstatic · city",
       "region_placeholder": "Region (e.g. HK)",
       "label_placeholder": "Label (e.g. My VPS)",
-      "host_placeholder": "Host or IP",
+      "host_placeholder": "Host, IP, or host:port",
       "add_custom": "Add custom"
     },
     "results": {

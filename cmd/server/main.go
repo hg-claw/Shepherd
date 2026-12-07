@@ -100,11 +100,16 @@ func main() {
 	// netquality rollup (same shape — raw → minute → hour, retention
 	// 24h / 7d / 90d). Gated on the netquality plugin being enabled so
 	// fresh installs that never turn it on don't pay any DB cost.
+	nqEnabled := pluginEnabledChecker(rootCtx, pluginStore, "netquality")
 	nqRollup := &telemetrysvc.NetqualityRollup{
 		DB:      d,
-		Enabled: pluginEnabledChecker(rootCtx, pluginStore, "netquality"),
+		Enabled: nqEnabled,
 	}
 	go nqRollup.Run(rootCtx)
+
+	// Periodic zstaticcdn.com node sync for the netquality plugin. Runs
+	// on startup + every 6h whenever the plugin is enabled.
+	go netqualityplugin.DefaultSyncer(d, hub.Send, nqEnabled).Run(rootCtx)
 
 	reg := sessionmux.New()
 	auditW := &audit.Writer{DB: d, Now: time.Now}

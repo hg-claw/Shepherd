@@ -37,7 +37,11 @@ func setupForRoutes(t *testing.T) (*Plugin, *collectMux) {
 			t.Fatal(err)
 		}
 	}
-	if err := seedBuiltinTargets(context.Background(), db); err != nil {
+	targets, _, _, _, err := parseZstaticResponse([]byte(sampleZstaticPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconcileSyncedTargets(context.Background(), db, targets, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	// Insert one server row so /hosts upsert FK resolves.
@@ -50,7 +54,12 @@ func setupForRoutes(t *testing.T) (*Plugin, *collectMux) {
 	return p, mux
 }
 
-func TestRoutes_ListTargets_ReturnsSeed(t *testing.T) {
+const (
+	sampleTotalTargets   = 8 // 6 province + 2 city
+	sampleEnabledTargets = 6 // province nodes enabled by default
+)
+
+func TestRoutes_ListTargets_ReturnsSyncedCatalog(t *testing.T) {
 	_, mux := setupForRoutes(t)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/targets", nil)
@@ -62,8 +71,44 @@ func TestRoutes_ListTargets_ReturnsSeed(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != len(builtinTargets) {
-		t.Errorf("rows=%d want %d", len(rows), len(builtinTargets))
+	if len(rows) != sampleTotalTargets {
+		t.Errorf("rows=%d want %d", len(rows), sampleTotalTargets)
+	}
+}
+
+func TestRoutes_SyncTargetsAndStatus(t *testing.T) {
+	p, mux := setupForRoutes(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(sampleZstaticPayload))
+	}))
+	defer srv.Close()
+	p.Syncer().Endpoint = srv.URL
+
+	w := httptest.NewRecorder()
+	mux.h["POST /targets/sync"](w, httptest.NewRequest("POST", "/targets/sync", nil))
+	if w.Code != 200 {
+		t.Fatalf("sync status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res SyncResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.TotalCount != sampleTotalTargets || res.ProvinceCount != sampleEnabledTargets {
+		t.Errorf("unexpected sync result: %+v", res)
+	}
+
+	w2 := httptest.NewRecorder()
+	mux.h["GET /targets/sync-status"](w2, httptest.NewRequest("GET", "/targets/sync-status", nil))
+	if w2.Code != 200 {
+		t.Fatalf("sync-status=%d body=%s", w2.Code, w2.Body.String())
+	}
+	var st SyncStatus
+	if err := json.Unmarshal(w2.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.LastSyncAt == nil || st.TotalCount != sampleTotalTargets {
+		t.Errorf("unexpected sync status: %+v", st)
 	}
 }
 
@@ -187,8 +232,8 @@ func TestRoutes_UpsertHost_FirstEnableSeedsTargets(t *testing.T) {
 	if n == 0 {
 		t.Error("first enable did not seed any per-host targets")
 	}
-	if n != len(builtinTargets) {
-		t.Errorf("seeded %d targets, want %d (every enabled builtin)", n, len(builtinTargets))
+	if n != sampleEnabledTargets {
+		t.Errorf("seeded %d targets, want %d (every enabled builtin)", n, sampleEnabledTargets)
 	}
 }
 
@@ -218,8 +263,8 @@ func TestRoutes_UpsertHost_RepeatEnableDoesntReseed(t *testing.T) {
 	// Verify here so the behaviour is locked in.
 	var n int
 	_ = p.deps.DB.Get(&n, `SELECT COUNT(*) FROM netquality_host_targets WHERE server_id=1`)
-	if n != len(builtinTargets) {
-		t.Errorf("re-enable: rows=%d want %d (full set restored on first-enable transition)", n, len(builtinTargets))
+	if n != sampleEnabledTargets {
+		t.Errorf("re-enable: rows=%d want %d (full set restored on first-enable transition)", n, sampleEnabledTargets)
 	}
 }
 

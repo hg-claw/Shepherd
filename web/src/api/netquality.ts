@@ -76,6 +76,35 @@ export const patchNetqualityTarget = (
 export const deleteNetqualityTarget = (id: number) =>
   api.delete<{ ok: true }>(`${ROOT}/targets/${id}`)
 
+export interface NetqualitySyncResult {
+  added: number
+  updated: number
+  retired: number
+  province_count: number
+  city_count: number
+  total_count: number
+  upstream_updated_at?: string
+  synced_at: string
+}
+
+export interface NetqualitySyncStatus {
+  source_url: string
+  interval_seconds: number
+  syncing: boolean
+  last_sync_at?: string
+  upstream_updated_at?: string
+  province_count: number
+  city_count: number
+  total_count: number
+  last_error?: string
+}
+
+export const getNetqualitySyncStatus = () =>
+  api.get<NetqualitySyncStatus>(`${ROOT}/targets/sync-status`)
+
+export const syncNetqualityTargets = () =>
+  api.post<NetqualitySyncResult>(`${ROOT}/targets/sync`, {})
+
 export const listNetqualityHosts = () =>
   api.get<NetqualityHost[]>(`${ROOT}/hosts`)
 

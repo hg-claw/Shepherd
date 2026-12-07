@@ -76,6 +76,14 @@ const config: Config = {
           3: 'hsl(var(--chart-3))',
           4: 'hsl(var(--chart-4))',
         },
+        metric: {
+          cpu: 'hsl(var(--metric-cpu) / <alpha-value>)',
+          mem: 'hsl(var(--metric-mem) / <alpha-value>)',
+          disk: 'hsl(var(--metric-disk) / <alpha-value>)',
+          traffic: 'hsl(var(--metric-traffic) / <alpha-value>)',
+          rx: 'hsl(var(--metric-rx) / <alpha-value>)',
+          tx: 'hsl(var(--metric-tx) / <alpha-value>)',
+        },
         console: {
           DEFAULT: 'hsl(var(--console-bg) / <alpha-value>)',
           elev: 'hsl(var(--console-elev) / <alpha-value>)',

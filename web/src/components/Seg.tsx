@@ -24,21 +24,20 @@ export function Seg<T extends string>({ value, onChange, options, size = 'defaul
   return (
     <div
       className={cn(
-        'inline-flex border rounded-md bg-elev overflow-hidden',
+        'inline-flex items-center border rounded-lg bg-sunken p-0.5 gap-0.5',
         h,
         className,
       )}
     >
-      {options.map((o, i) => (
+      {options.map((o) => (
         <button
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
           className={cn(
-            'px-2.5 font-mono text-xs inline-flex items-center gap-1.5 transition-colors',
-            i < options.length - 1 && 'border-r',
+            'h-full px-2.5 font-mono text-xs inline-flex items-center gap-1.5 rounded-md transition-all',
             value === o.value
-              ? 'bg-sunken text-foreground'
+              ? 'bg-elev text-foreground shadow-sm font-medium'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >

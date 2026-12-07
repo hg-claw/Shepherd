@@ -2,102 +2,176 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Linear / Vercel-style ops console palette. Warm-neutral light surface,
-   near-black dark surface, OKLCH blue accent. Token names map onto the
-   shadcn convention (HSL components only) so all existing utility
-   classes keep working; values shifted to match the Shepherd design. */
+/* Shepherd v0.40 — DStatus-inspired Obsidian Telemetry design system.
+   Deep slate-black dark surface, crisp cool-neutral light surface,
+   multi-channel metric semantics (CPU blue / MEM violet / Disk emerald /
+   Traffic cyan / Rx green / Tx blue), and 5 selectable accent palettes. */
 @layer base {
   :root {
-    --background: 60 14% 98%;          /* #fbfbfa */
-    --foreground: 240 6% 10%;           /* #18181b */
+    --background: 220 27% 96%;          /* #f3f5f9 */
+    --foreground: 222 47% 11%;          /* #0f172a */
     --card: 0 0% 100%;
-    --card-foreground: 240 6% 10%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 6% 10%;
-    --primary: 217 89% 47%;             /* oklch(0.55 0.18 240) ≈ blue 600 */
+    --popover-foreground: 222 47% 11%;
+    --primary: 217 91% 53%;             /* cobalt default */
     --primary-foreground: 0 0% 100%;
-    --secondary: 60 9% 95%;             /* #f4f4f2 — sunken */
-    --secondary-foreground: 240 6% 10%;
-    --muted: 60 9% 95%;
-    --muted-foreground: 0 0% 42%;       /* #6b6b6b */
-    --accent: 215 87% 95%;              /* accent-soft */
-    --accent-foreground: 217 89% 36%;
+    --secondary: 216 24% 94%;           /* #ecf0f6 */
+    --secondary-foreground: 222 47% 11%;
+    --muted: 216 24% 94%;
+    --muted-foreground: 215 16% 45%;    /* #607087 */
+    --accent: 217 91% 95%;
+    --accent-foreground: 217 91% 40%;
     --destructive: 0 78% 50%;
     --destructive-foreground: 0 0% 100%;
-    --border: 45 13% 89%;               /* #e7e6e1 */
-    --input: 45 13% 89%;
-    --ring: 217 89% 47%;
-    --glow-primary: 217 89% 47%;        /* button/Login glow — follows primary */
-    --radius: 0.375rem;                 /* 6px to match design --radius */
-    /* Surfaces for elevated/sunken slots not present in shadcn defaults. */
+    --border: 216 20% 88%;              /* #dce2ec */
+    --input: 216 20% 88%;
+    --ring: 217 91% 53%;
+    --glow-primary: 217 91% 53%;
+    --radius: 0.625rem;                 /* 10px */
+    /* Surfaces for elevated/sunken slots */
     --bg-elev: 0 0% 100%;
-    --bg-sunken: 60 9% 95%;
-    --border-strong: 45 11% 82%;        /* #d6d4cd */
-    --fg-dim: 45 4% 58%;                /* #97978f */
+    --bg-sunken: 216 28% 95%;           /* #eef2f7 */
+    --border-strong: 216 18% 79%;
+    --fg-dim: 215 14% 58%;
     /* Status semantic */
-    --ok: 145 53% 41%;
-    --ok-soft: 145 50% 94%;
-    --warn: 38 87% 53%;
-    --warn-soft: 38 80% 94%;
-    --err: 0 78% 50%;
-    --err-soft: 0 75% 95%;
+    --ok: 142 71% 38%;
+    --ok-soft: 142 62% 93%;
+    --warn: 36 92% 46%;
+    --warn-soft: 38 92% 93%;
+    --err: 0 78% 52%;
+    --err-soft: 0 80% 95%;
     /* Legacy "level" tokens kept for MetricBadge/thresholds.ts mappings */
-    --level-low: 145 53% 41%;
-    --level-mid: 38 87% 53%;
-    --level-high: 22 90% 53%;
-    --level-alert: 0 78% 50%;
+    --level-low: 142 71% 38%;
+    --level-mid: 36 92% 46%;
+    --level-high: 22 90% 50%;
+    --level-alert: 0 78% 52%;
+    /* Multi-channel telemetry metric palette */
+    --metric-cpu: 217 91% 54%;          /* blue */
+    --metric-mem: 271 78% 56%;          /* violet */
+    --metric-disk: 142 71% 38%;         /* emerald */
+    --metric-traffic: 189 88% 38%;      /* cyan */
+    --metric-rx: 142 71% 38%;           /* emerald */
+    --metric-tx: 217 91% 54%;           /* blue */
     /* Chart series palette */
-    --chart-1: 217 89% 47%;   /* blue — matches primary */
-    --chart-2: 145 53% 41%;   /* green — matches ok */
-    --chart-3: 38 87% 53%;    /* amber — matches warn */
-    --chart-4: 262 60% 55%;   /* purple */
+    --chart-1: 217 91% 54%;
+    --chart-2: 142 71% 38%;
+    --chart-3: 36 92% 46%;
+    --chart-4: 271 78% 56%;
     /* Console (terminal) surfaces — always dark by design, theme-invariant */
-    --console-bg: 240 6% 4%;
-    --console-elev: 240 5% 12%;
-    --console-border: 240 6% 18%;
-    --console-fg: 0 0% 96%;
-    --console-muted: 0 0% 63%;
+    --console-bg: 224 30% 5%;
+    --console-elev: 224 22% 11%;
+    --console-border: 224 18% 18%;
+    --console-fg: 210 20% 95%;
+    --console-muted: 215 16% 62%;
   }
 
   .dark {
-    --background: 240 4% 5%;            /* #0c0c0d */
-    --foreground: 60 3% 93%;            /* #ededec */
-    --card: 240 5% 8%;                  /* #131315 */
-    --card-foreground: 60 3% 93%;
-    --popover: 240 5% 8%;
-    --popover-foreground: 60 3% 93%;
-    --primary: 213 92% 67%;             /* oklch(0.72 0.17 240) — brighter for dark */
-    --primary-foreground: 240 6% 5%;
-    --secondary: 240 6% 10%;            /* #18181b */
-    --secondary-foreground: 60 3% 93%;
-    --muted: 240 6% 10%;
-    --muted-foreground: 0 0% 63%;       /* #a0a0a0 */
-    --accent: 217 35% 18%;
-    --accent-foreground: 213 92% 80%;
-    --destructive: 0 72% 60%;
+    --background: 223 24% 6%;           /* #0b0d12 */
+    --foreground: 220 28% 95%;          /* #eef1f7 */
+    --card: 224 25% 9%;                 /* #12151e */
+    --card-foreground: 220 28% 95%;
+    --popover: 224 25% 9%;
+    --popover-foreground: 220 28% 95%;
+    --primary: 217 91% 62%;             /* cobalt bright for dark */
+    --primary-foreground: 223 30% 7%;
+    --secondary: 224 24% 12%;           /* #181c27 */
+    --secondary-foreground: 220 28% 95%;
+    --muted: 224 24% 12%;
+    --muted-foreground: 218 14% 62%;    /* #8f9bb0 */
+    --accent: 217 48% 18%;
+    --accent-foreground: 213 94% 78%;
+    --destructive: 0 74% 60%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 15%;               /* #232327 */
-    --input: 240 6% 15%;
-    --ring: 213 92% 67%;
-    --glow-primary: 213 92% 67%;
-    --bg-elev: 240 5% 8%;
-    --bg-sunken: 240 6% 10%;
-    --border-strong: 240 6% 19%;
-    --fg-dim: 0 0% 42%;
-    --ok: 145 50% 55%;
-    --ok-soft: 145 30% 14%;
-    --warn: 38 85% 60%;
-    --warn-soft: 38 30% 14%;
-    --err: 0 75% 65%;
-    --err-soft: 0 30% 16%;
-    --level-low: 145 50% 55%;
-    --level-mid: 38 85% 60%;
-    --level-high: 22 85% 60%;
-    --level-alert: 0 75% 65%;
-    --chart-1: 213 92% 67%;
-    --chart-2: 145 50% 55%;
-    --chart-3: 38 85% 60%;
-    --chart-4: 262 70% 70%;
+    --border: 223 20% 16%;              /* #202533 */
+    --input: 223 20% 16%;
+    --ring: 217 91% 62%;
+    --glow-primary: 217 91% 62%;
+    --bg-elev: 224 25% 9%;              /* #12151e */
+    --bg-sunken: 224 24% 12%;           /* #181c27 */
+    --border-strong: 223 20% 24%;
+    --fg-dim: 218 14% 46%;
+    --ok: 142 69% 52%;
+    --ok-soft: 145 40% 13%;
+    --warn: 38 92% 56%;
+    --warn-soft: 36 42% 14%;
+    --err: 0 80% 62%;
+    --err-soft: 0 42% 15%;
+    --level-low: 142 69% 52%;
+    --level-mid: 38 92% 56%;
+    --level-high: 22 88% 58%;
+    --level-alert: 0 80% 62%;
+    --metric-cpu: 217 91% 62%;
+    --metric-mem: 271 84% 68%;
+    --metric-disk: 142 69% 52%;
+    --metric-traffic: 189 85% 50%;
+    --metric-rx: 142 69% 52%;
+    --metric-tx: 217 91% 62%;
+    --chart-1: 217 91% 62%;
+    --chart-2: 142 69% 52%;
+    --chart-3: 38 92% 56%;
+    --chart-4: 271 84% 68%;
+  }
+
+  /* 5 selectable accent palettes (mirrors DStatus theme accents) */
+  :root[data-accent="emerald"] {
+    --primary: 158 72% 38%;
+    --ring: 158 72% 38%;
+    --glow-primary: 158 72% 38%;
+    --accent: 158 60% 93%;
+    --accent-foreground: 158 72% 28%;
+  }
+  .dark[data-accent="emerald"] {
+    --primary: 158 68% 48%;
+    --ring: 158 68% 48%;
+    --glow-primary: 158 68% 48%;
+    --accent: 158 42% 15%;
+    --accent-foreground: 158 72% 72%;
+  }
+
+  :root[data-accent="violet"] {
+    --primary: 263 75% 56%;
+    --ring: 263 75% 56%;
+    --glow-primary: 263 75% 56%;
+    --accent: 263 70% 94%;
+    --accent-foreground: 263 72% 40%;
+  }
+  .dark[data-accent="violet"] {
+    --primary: 263 82% 68%;
+    --ring: 263 82% 68%;
+    --glow-primary: 263 82% 68%;
+    --accent: 263 40% 18%;
+    --accent-foreground: 263 85% 82%;
+  }
+
+  :root[data-accent="cyan"] {
+    --primary: 192 85% 40%;
+    --ring: 192 85% 40%;
+    --glow-primary: 192 85% 40%;
+    --accent: 192 75% 93%;
+    --accent-foreground: 192 82% 28%;
+  }
+  .dark[data-accent="cyan"] {
+    --primary: 192 88% 52%;
+    --ring: 192 88% 52%;
+    --glow-primary: 192 88% 52%;
+    --accent: 192 48% 15%;
+    --accent-foreground: 192 88% 76%;
+  }
+
+  :root[data-accent="amber"] {
+    --primary: 34 92% 46%;
+    --ring: 34 92% 46%;
+    --glow-primary: 34 92% 46%;
+    --accent: 36 85% 93%;
+    --accent-foreground: 32 88% 32%;
+  }
+  .dark[data-accent="amber"] {
+    --primary: 38 92% 56%;
+    --ring: 38 92% 56%;
+    --glow-primary: 38 92% 56%;
+    --accent: 36 45% 15%;
+    --accent-foreground: 38 92% 76%;
   }
 }
 
@@ -122,9 +196,17 @@
 }
 
 @layer utilities {
-  /* Surface helpers (bg-elev, bg-sunken, border-strong, text-fg-dim) are now
-     registered as config colors in tailwind.config.ts so variants and opacity
-     modifiers (e.g. hover:bg-sunken/60) are generated automatically. */
+  /* Subtle elevated surface sheen & ambient canvas glow */
+  .shep-card {
+    background: hsl(var(--bg-elev));
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 0 hsl(var(--foreground) / 0.03) inset, 0 6px 20px -12px hsl(224 40% 4% / 0.35);
+  }
+  .shep-canvas-glow {
+    background-image:
+      radial-gradient(ellipse 46% 32% at 14% 0%, hsl(var(--glow-primary) / 0.08), transparent 70%),
+      radial-gradient(ellipse 36% 28% at 88% 0%, hsl(var(--ok) / 0.05), transparent 68%);
+  }
 
   /* Status pill pulse — animates the dot inside .pill */
   @keyframes shep-pulse {

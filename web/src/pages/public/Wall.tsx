@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Server,
@@ -9,22 +8,19 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
-  ExternalLink,
-  PanelRightOpen,
 } from 'lucide-react'
 import { usePublicServers, type PublicCard, type NetqualityISPSummary } from '@/api/public'
 import { useWallLiveConnection, useWallLiveStore } from '@/api/wallLive'
 import { LiveNetCell } from '@/components/LiveNetCell'
 import { DottedGlobe } from '@/components/DottedGlobe'
+import { PublicServerDetailView } from '@/components/PublicServerDetailView'
 import { bps, bytes } from '@/lib/bytes'
 import { cn } from '@/lib/utils'
 import { Seg } from '@/components/Seg'
 import { OnlineDot } from '@/components/OnlineDot'
 import { CountryFlag } from '@/components/CountryFlag'
 import { MetricBar } from '@/components/MetricBar'
-import { Pill } from '@/components/Pill'
-import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 
 const WALL_VIEW_KEY = 'shep_wall_view'
@@ -75,7 +71,6 @@ function buildHeartbeatSegments(s: PublicCard): Array<'ok' | 'warn' | 'err'> {
 
 export default function Wall() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const servers = usePublicServers()
   useWallLiveConnection()
   const live = useWallLiveStore((s) => s.live)
@@ -90,7 +85,7 @@ export default function Wall() {
   const [countryFilter, setCountryFilter] = useState<string>('ALL')
   const [sortKey, setSortKey] = useState<SortKey>('default')
   const [sortOpen, setSortOpen] = useState<boolean>(true)
-  const [drawerServerId, setDrawerServerId] = useState<number | null>(null)
+  const [selectedServerId, setSelectedServerId] = useState<number | null>(null)
 
   const setViewPersist = (v: 'list' | 'grid') => {
     setView(v)
@@ -196,7 +191,8 @@ export default function Wall() {
   ]
   const currentSortLabel = sortOptions.find((o) => o.key === sortKey)?.label ?? sortOptions[0].label
 
-  const drawerServer = drawerServerId != null ? list.find((s) => s.id === drawerServerId) ?? null : null
+  const selectedServer =
+    selectedServerId != null ? list.find((s) => s.id === selectedServerId) ?? null : null
 
   return (
     <div className="flex flex-col gap-4">
@@ -399,8 +395,7 @@ export default function Wall() {
             {view === 'list' ? (
               <ServerListTable
                 servers={ordered}
-                navigate={navigate}
-                onInspect={(id) => setDrawerServerId(id)}
+                onSelect={(id) => setSelectedServerId(id)}
               />
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -408,7 +403,7 @@ export default function Wall() {
                   <WallServerCard
                     key={s.id}
                     server={s}
-                    onInspect={() => setDrawerServerId(s.id)}
+                    onSelect={() => setSelectedServerId(s.id)}
                   />
                 ))}
               </div>
@@ -417,12 +412,15 @@ export default function Wall() {
         )
       })}
 
-      {/* Slide-over quick detail drawer */}
-      <Sheet open={drawerServer != null} onOpenChange={(open) => !open && setDrawerServerId(null)}>
-        <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
-          {drawerServer && <QuickServerDrawer server={drawerServer} />}
-        </SheetContent>
-      </Sheet>
+      {/* Full DStatus-style detail modal on card/row click */}
+      <Dialog open={selectedServer != null} onOpenChange={(open) => !open && setSelectedServerId(null)}>
+        <DialogContent className="max-w-5xl w-[calc(100vw-2rem)] max-h-[88dvh] overflow-y-auto p-4 sm:p-5 bg-background border-strong">
+          <DialogTitle className="sr-only">
+            {selectedServer?.alias ?? t('wall.title', 'Server status')}
+          </DialogTitle>
+          {selectedServer && <PublicServerDetailView card={selectedServer} mode="modal" />}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -533,16 +531,14 @@ function NetworkHeroPanel({
 
 function ServerListTable({
   servers,
-  navigate,
-  onInspect,
+  onSelect,
 }: {
   servers: PublicCard[]
-  navigate: ReturnType<typeof useNavigate>
-  onInspect: (id: number) => void
+  onSelect: (id: number) => void
 }) {
   const { t } = useTranslation()
   return (
-    <Table style={{ minWidth: 920 }}>
+    <Table style={{ minWidth: 900 }}>
       <TableHeader className="[&_th]:bg-elev [&_th]:px-3.5 [&_th]:py-2.5">
         <TableRow className="hover:bg-transparent">
           <TableHead>{t('wall.col.node', 'Node')}</TableHead>
@@ -553,7 +549,6 @@ function ServerListTable({
           <TableHead>{t('wall.col.network', 'Network ↓↑')}</TableHead>
           <TableHead>{t('wall.col.traffic', 'Traffic ↓↑')}</TableHead>
           <TableHead className="text-right">{t('wall.col.load', 'Load')}</TableHead>
-          <TableHead className="w-10" />
         </TableRow>
       </TableHeader>
       <TableBody className="[&_td]:px-3.5 [&_td]:py-2.5">
@@ -563,11 +558,11 @@ function ServerListTable({
             className="cursor-pointer"
             role="button"
             tabIndex={0}
-            onClick={() => navigate(`/public/servers/${s.id}`)}
+            onClick={() => onSelect(s.id)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                navigate(`/public/servers/${s.id}`)
+                onSelect(s.id)
               }
             }}
           >
@@ -642,18 +637,6 @@ function ServerListTable({
             <TableCell className="text-right font-mono tabular-nums text-sm">
               {s.online && s.latest != null ? s.latest.load_1.toFixed(2) : <span className="text-fg-dim">—</span>}
             </TableCell>
-            {/* Quick inspect */}
-            <TableCell onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                onClick={() => onInspect(s.id)}
-                title={t('wall.quick_inspect', 'Quick preview')}
-                aria-label={t('wall.quick_inspect', 'Quick preview')}
-                className="h-7 w-7 rounded-md grid place-items-center text-muted-foreground hover:text-foreground hover:bg-sunken transition-colors"
-              >
-                <PanelRightOpen className="h-3.5 w-3.5" />
-              </button>
-            </TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -665,10 +648,10 @@ function ServerListTable({
 
 function WallServerCard({
   server: s,
-  onInspect,
+  onSelect,
 }: {
   server: PublicCard
-  onInspect: () => void
+  onSelect: () => void
 }) {
   const { t } = useTranslation()
   const l = s.latest
@@ -689,43 +672,34 @@ function WallServerCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
       className={cn(
-        'shep-card rounded-lg p-3.5 flex flex-col gap-2.5 transition-all hover:border-primary/70',
+        'shep-card rounded-lg p-3.5 flex flex-col gap-2.5 cursor-pointer transition-all hover:border-primary/70 hover:-translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         st === 'warn' && 'border-warn/50',
         st === 'err' && 'border-err/50',
         st === 'offline' && 'opacity-70',
       )}
     >
-      {/* Top row: flag + alias + status + inspect trigger */}
+      {/* Top row: dot + flag + alias + platform badge */}
       <div className="flex items-center gap-2 min-w-0">
         <OnlineDot online={s.online} />
         <CountryFlag code={s.country_code} />
-        <Link
-          to={`/public/servers/${s.id}`}
-          className="font-mono font-semibold text-sm truncate flex-1 hover:text-primary transition-colors"
-        >
-          {s.alias}
-        </Link>
-        <button
-          type="button"
-          onClick={onInspect}
-          title={t('wall.quick_inspect', 'Quick preview')}
-          aria-label={t('wall.quick_inspect', 'Quick preview')}
-          className="h-6 w-6 rounded-md grid place-items-center text-fg-dim hover:text-foreground hover:bg-sunken transition-colors shrink-0"
-        >
-          <PanelRightOpen className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Platform · arch badge */}
-      {s.online && (s.platform || s.arch) && (
-        <div className="flex items-center gap-1.5 -mt-1">
-          <span className="font-mono text-2xs text-muted-foreground bg-sunken border border-border/60 rounded px-1.5 py-0.5">
+        <span className="font-mono font-semibold text-sm truncate flex-1">{s.alias}</span>
+        {s.online && (s.platform || s.arch) && (
+          <span className="font-mono text-2xs text-muted-foreground bg-sunken border border-border/60 rounded px-1.5 py-0.5 shrink-0">
             {s.platform ?? ''}
             {s.arch ? ` · ${s.arch}` : ''}
           </span>
-        </div>
-      )}
+        )}
+      </div>
 
       {s.online && l ? (
         <>
@@ -802,22 +776,18 @@ function WallServerCard({
             </div>
           </div>
 
-          {/* Footer: group pill + detail link */}
+          {/* Footer: group pill + load/tcp */}
           <div className="flex items-center justify-between pt-1 border-t border-border/50 text-2xs font-mono">
             {s.group ? (
-              <span className="rounded-full bg-accent/60 text-accent-foreground px-2 py-0.5 truncate max-w-[140px]">
+              <span className="rounded-full bg-accent/60 text-accent-foreground px-2 py-0.5 truncate max-w-[150px]">
                 {s.group}
               </span>
             ) : (
               <span className="text-fg-dim">{t('wall.ungrouped', 'Ungrouped')}</span>
             )}
-            <Link
-              to={`/public/servers/${s.id}`}
-              className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary transition-colors"
-            >
-              {t('admin.details', 'Details')}
-              <ExternalLink className="h-3 w-3" />
-            </Link>
+            <span className="text-muted-foreground">
+              load {l.load_1.toFixed(2)}
+            </span>
           </div>
         </>
       ) : (
@@ -867,117 +837,6 @@ function QuadBar({
           style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
         />
       </div>
-    </div>
-  )
-}
-
-function QuickServerDrawer({ server: s }: { server: PublicCard }) {
-  const { t } = useTranslation()
-  const l = s.latest
-  const heartbeat = buildHeartbeatSegments(s)
-
-  return (
-    <div className="flex flex-col gap-4 pt-1">
-      <SheetHeader className="text-left border-b pb-3">
-        <div className="flex items-center gap-2">
-          <CountryFlag code={s.country_code} />
-          <SheetTitle className="font-mono text-base truncate">{s.alias}</SheetTitle>
-          <Pill kind={s.online ? 'ok' : 'neutral'}>
-            {s.online ? t('wall.online', 'online') : t('wall.offline', 'offline')}
-          </Pill>
-        </div>
-        <div className="font-mono text-2xs text-muted-foreground">
-          {[s.platform, s.arch, s.group].filter(Boolean).join(' · ') || '—'}
-        </div>
-      </SheetHeader>
-
-      {s.online && l ? (
-        <>
-          <div className="space-y-2.5">
-            <MetricBar label="CPU" value={l.cpu_pct} channel="cpu" />
-            <MetricBar label="MEM" value={l.mem_pct} channel="mem" />
-            <MetricBar label="DSK" value={l.disks_pct?.[0] ?? 0} channel="disk" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 font-mono">
-            <div className="rounded-lg bg-sunken border p-2.5">
-              <div className="text-2xs text-muted-foreground">{t('wall.col.network', 'Network ↓↑')}</div>
-              <LiveNetCell id={s.id} fallbackRx={l.net_rx_bps ?? 0} fallbackTx={l.net_tx_bps ?? 0}>
-                {(rx, tx) => (
-                  <div className="mt-1 space-y-0.5 text-xs">
-                    <div className="text-metric-rx font-semibold">↓ {bps(rx)}</div>
-                    <div className="text-metric-tx font-semibold">↑ {bps(tx)}</div>
-                  </div>
-                )}
-              </LiveNetCell>
-            </div>
-            <div className="rounded-lg bg-sunken border p-2.5">
-              <div className="text-2xs text-muted-foreground">{t('wall.col.traffic', 'Traffic ↓↑')}</div>
-              <div className="mt-1 space-y-0.5 text-xs">
-                <div>↓ {bytes(s.traffic_rx_bytes ?? 0)}</div>
-                <div>↑ {bytes(s.traffic_tx_bytes ?? 0)}</div>
-              </div>
-            </div>
-            <div className="rounded-lg bg-sunken border p-2.5">
-              <div className="text-2xs text-muted-foreground">{t('wall.col.load', 'Load')}</div>
-              <div className="mt-1 text-sm font-semibold">{l.load_1.toFixed(2)}</div>
-            </div>
-            <div className="rounded-lg bg-sunken border p-2.5">
-              <div className="text-2xs text-muted-foreground">{t('metric.tcp', 'TCP')}</div>
-              <div className="mt-1 text-sm font-semibold">{l.tcp_conn.toLocaleString()}</div>
-            </div>
-          </div>
-
-          {s.netquality && s.netquality.length > 0 && (
-            <div className="rounded-lg bg-sunken border p-3 space-y-2">
-              <div className="text-2xs font-mono uppercase tracking-[0.06em] text-muted-foreground">
-                NetQuality
-              </div>
-              <div className="grid grid-cols-2 gap-2 font-mono">
-                {s.netquality.map((nq) => (
-                  <div key={nq.isp} className="rounded-md bg-elev border px-2.5 py-2">
-                    <div className="text-2xs text-muted-foreground">{ISP_LABELS[nq.isp]}</div>
-                    <div className="text-sm font-semibold mt-0.5">
-                      {nq.rtt_avg_ms > 0 ? `${Math.round(nq.rtt_avg_ms)} ms` : '—'}
-                    </div>
-                    <div className="text-2xs text-fg-dim">loss {nq.loss_pct.toFixed(1)}%</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-lg bg-sunken border p-3">
-            <div className="text-2xs font-mono text-muted-foreground mb-2">
-              {t('wall.heartbeat', 'Recent health')}
-            </div>
-            <div className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px] h-2.5">
-              {heartbeat.map((seg, i) => (
-                <span
-                  key={i}
-                  className={cn(
-                    'rounded-[1.5px]',
-                    seg === 'ok' && 'bg-ok',
-                    seg === 'warn' && 'bg-warn',
-                    seg === 'err' && 'bg-err',
-                  )}
-                />
-              ))}
-            </div>
-          </div>
-        </>
-      ) : (
-        <div className="rounded-lg bg-sunken border p-6 text-center font-mono text-xs text-muted-foreground">
-          {t('wall.offline', 'offline')}
-        </div>
-      )}
-
-      <Button asChild className="w-full mt-2">
-        <Link to={`/public/servers/${s.id}`}>
-          {t('wall.open_full_detail', 'Open full telemetry')}
-          <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
-        </Link>
-      </Button>
     </div>
   )
 }

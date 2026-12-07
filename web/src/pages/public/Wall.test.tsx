@@ -53,6 +53,14 @@ vi.mock('@/api/public', () => ({
     error: null,
     data: [serverA, serverB],
   }),
+  usePublicTelemetry: () => ({
+    isLoading: false,
+    data: [],
+  }),
+  usePublicNetquality: () => ({
+    isLoading: false,
+    data: [],
+  }),
 }))
 
 const liveMap: Record<number, { rx_bps: number; tx_bps: number }> = {
@@ -195,5 +203,15 @@ describe('Wall — public probe dashboard', () => {
     fireEvent.click(deChip)
     expect(screen.getByText('alpha')).toBeTruthy()
     expect(screen.queryByText('beta')).toBeNull()
+  })
+
+  it('clicking a grid card directly opens the full detail modal', () => {
+    renderPage()
+    fireEvent.click(screen.getByText('Grid'))
+    const card = screen.getByText('alpha').closest('[role="button"]')!
+    fireEvent.click(card)
+    // Detail modal renders the telemetry redaction notice and range switcher
+    expect(screen.getByText('Operational')).toBeTruthy()
+    expect(screen.getByText('24h')).toBeTruthy()
   })
 })

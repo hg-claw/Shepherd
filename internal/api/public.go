@@ -174,6 +174,11 @@ func (a *PublicAPI) Servers_ListPublic(w http.ResponseWriter, r *http.Request) {
 		if pt := latestByID[s.ID]; pt != nil {
 			card.Latest = renderLatest(pt)
 		}
+		if a.LiveNet != nil {
+			if liveSample, ok := a.LiveNet.Latest(s.ID); ok && time.Since(liveSample.TS) <= threshold {
+				card.Latest = overlayPublicLive(card.Latest, liveSample)
+			}
+		}
 		if s.AgentOS.Valid {
 			card.Platform = s.AgentOS.String
 		}
@@ -312,13 +317,69 @@ func (a *PublicAPI) Healthz(w http.ResponseWriter, _ *http.Request) {
 // and 200 with {online, last_seen_at} otherwise.
 //
 // `online` is true if agent_last_seen is non-null and within the last 60s.
-// wallLiveFrame is one live-net sample tagged with its server, streamed to the
-// public wall's multiplexed WebSocket.
+func overlayPublicLive(cur *latest, s agentapi.LiveNetSample) *latest {
+	if cur == nil {
+		if s.CPUPct == nil {
+			return nil
+		}
+		cur = &latest{}
+	}
+	if !s.TS.IsZero() && s.TS.After(cur.TS) {
+		cur.TS = s.TS
+	}
+	cur.NetRxBps = s.RxBps
+	cur.NetTxBps = s.TxBps
+	if s.CPUPct != nil {
+		cur.CPUPct = *s.CPUPct
+	}
+	if s.MemPct != nil {
+		cur.MemPct = *s.MemPct
+	} else if s.MemUsed != nil && s.MemTotal != nil && *s.MemTotal > 0 {
+		cur.MemPct = float64(*s.MemUsed) / float64(*s.MemTotal) * 100
+	}
+	if len(s.DisksPct) > 0 {
+		cur.DisksPct = append([]float64(nil), s.DisksPct...)
+	}
+	if s.Load1 != nil {
+		cur.Load1 = *s.Load1
+	}
+	if s.TCPConn != nil {
+		cur.TCPConn = *s.TCPConn
+	}
+	return cur
+}
+
+// wallLiveFrame is one live telemetry sample tagged with its server, streamed
+// to the public wall's multiplexed WebSocket.
 type wallLiveFrame struct {
 	ServerID int64     `json:"server_id"`
 	TS       time.Time `json:"ts"`
 	RxBps    int64     `json:"rx_bps"`
 	TxBps    int64     `json:"tx_bps"`
+	CPUPct   *float64  `json:"cpu_pct,omitempty"`
+	MemPct   *float64  `json:"mem_pct,omitempty"`
+	DisksPct []float64 `json:"disks_pct,omitempty"`
+	Load1    *float64  `json:"load_1,omitempty"`
+	TCPConn  *int      `json:"tcp_conn,omitempty"`
+}
+
+func makeWallLiveFrame(serverID int64, s agentapi.LiveNetSample) wallLiveFrame {
+	memPct := s.MemPct
+	if memPct == nil && s.MemUsed != nil && s.MemTotal != nil && *s.MemTotal > 0 {
+		p := float64(*s.MemUsed) / float64(*s.MemTotal) * 100
+		memPct = &p
+	}
+	return wallLiveFrame{
+		ServerID: serverID,
+		TS:       s.TS,
+		RxBps:    s.RxBps,
+		TxBps:    s.TxBps,
+		CPUPct:   s.CPUPct,
+		MemPct:   memPct,
+		DisksPct: s.DisksPct,
+		Load1:    s.Load1,
+		TCPConn:  s.TCPConn,
+	}
 }
 
 // taggingConn adapts a single browser conn into N per-server hub watchers,
@@ -334,7 +395,7 @@ func (t *taggingConn) WriteJSON(v any) error {
 	if !ok {
 		return nil // hub only ever sends LiveNetSample
 	}
-	return t.inner.WriteJSON(wallLiveFrame{ServerID: t.serverID, TS: s.TS, RxBps: s.RxBps, TxBps: s.TxBps})
+	return t.inner.WriteJSON(makeWallLiveFrame(t.serverID, s))
 }
 
 // tryAcquireLiveNetSlot reserves a public live-net connection slot, returning
@@ -380,6 +441,9 @@ func (a *PublicAPI) LiveNetWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		detaches = append(detaches, a.LiveNet.Subscribe(s.ID, &taggingConn{serverID: s.ID, inner: shared}))
+		if latestSample, ok := a.LiveNet.Latest(s.ID); ok {
+			_ = shared.WriteJSON(makeWallLiveFrame(s.ID, latestSample))
+		}
 	}
 	defer func() {
 		for _, d := range detaches {

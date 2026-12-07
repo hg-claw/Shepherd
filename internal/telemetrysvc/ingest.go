@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/hg-claw/Shepherd/internal/agentapi"
@@ -14,7 +15,71 @@ import (
 
 type Ingest struct {
 	DB      *sqlx.DB
-	LiveNet *livenet.Hub // optional; live throughput fan-out
+	LiveNet *livenet.Hub // optional; live telemetry fan-out
+	// RecordInterval returns the server-side time-bucket interval for persisting
+	// live telemetry samples into telemetry_samples_30s. Defaults to 30s when nil.
+	RecordInterval func(ctx context.Context, serverID int64) time.Duration
+	// Now overrides time.Now for deterministic tests.
+	Now func() time.Time
+
+	mu           sync.Mutex
+	lastRecorded map[int64]time.Time
+}
+
+func (i *Ingest) now() time.Time {
+	if i.Now != nil {
+		return i.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (i *Ingest) recordInterval(ctx context.Context, serverID int64) time.Duration {
+	var d time.Duration
+	if i.RecordInterval != nil {
+		d = i.RecordInterval(ctx, serverID)
+	}
+	if d <= 0 {
+		return 30 * time.Second
+	}
+	if d < 5*time.Second {
+		return 5 * time.Second
+	}
+	return d
+}
+
+// shouldRecordLive reports whether serverID has crossed its next persistence
+// time bucket and reserves the slot atomically.
+func (i *Ingest) shouldRecordLive(serverID int64, now time.Time, interval time.Duration) (bool, time.Time) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.lastRecorded == nil {
+		i.lastRecorded = make(map[int64]time.Time)
+	}
+	prev := i.lastRecorded[serverID]
+	if !prev.IsZero() && now.Sub(prev) < interval {
+		return false, prev
+	}
+	i.lastRecorded[serverID] = now
+	return true, prev
+}
+
+func (i *Ingest) rollbackRecorded(serverID int64, expected, prev time.Time) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.lastRecorded[serverID].Equal(expected) {
+		if prev.IsZero() {
+			delete(i.lastRecorded, serverID)
+		} else {
+			i.lastRecorded[serverID] = prev
+		}
+	}
+}
+
+func (i *Ingest) recentlyRecordedLive(serverID int64, now time.Time, interval time.Duration) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	prev := i.lastRecorded[serverID]
+	return !prev.IsZero() && now.Sub(prev) < interval/2
 }
 
 // HandleFrame is the FrameHandler injected into AgentAPI. It dispatches by envelope type.
@@ -24,6 +89,13 @@ func (i *Ingest) HandleFrame(ctx context.Context, serverID int64, env agentapi.E
 		var t agentapi.Telemetry
 		if err := env.Decode(&t); err != nil {
 			log.Printf("telemetry decode (server=%d): %v", serverID, err)
+			return
+		}
+		interval := i.recordInterval(ctx, serverID)
+		if i.recentlyRecordedLive(serverID, i.now(), interval) {
+			if err := i.WriteTrafficAndLiveness(ctx, serverID, t); err != nil {
+				log.Printf("telemetry traffic write (server=%d): %v", serverID, err)
+			}
 			return
 		}
 		if err := i.WriteSample(ctx, serverID, t); err != nil {
@@ -83,16 +155,93 @@ func (i *Ingest) HandleFrame(ctx context.Context, serverID int64, env agentapi.E
 			log.Printf("host.inventory write (server=%d): %v", serverID, err)
 		}
 	case agentapi.TypeLiveNet:
-		if i.LiveNet == nil {
-			return
-		}
 		var s agentapi.LiveNetSample
 		if err := env.Decode(&s); err != nil {
 			log.Printf("live.net decode (server=%d): %v", serverID, err)
 			return
 		}
-		i.LiveNet.Publish(serverID, s)
+		if i.LiveNet != nil {
+			i.LiveNet.Publish(serverID, s)
+		}
+		// Full live telemetry frames (carrying CPU/MEM/etc.) also drive
+		// server-side time-bucketed recording into telemetry_samples_30s
+		// without accumulating cumulative traffic bytes.
+		if s.CPUPct != nil && i.DB != nil {
+			now := i.now()
+			interval := i.recordInterval(ctx, serverID)
+			if ok, prev := i.shouldRecordLive(serverID, now, interval); ok {
+				if err := i.WriteSample(ctx, serverID, liveSampleToTelemetry(s, now)); err != nil {
+					i.rollbackRecorded(serverID, now, prev)
+					log.Printf("live telemetry write (server=%d): %v", serverID, err)
+				}
+			}
+		}
 	}
+}
+
+func liveSampleToTelemetry(s agentapi.LiveNetSample, fallbackTS time.Time) agentapi.Telemetry {
+	ts := s.TS
+	if ts.IsZero() {
+		ts = fallbackTS
+	}
+	t := agentapi.Telemetry{
+		TS:       ts.UTC(),
+		NetRxBps: s.RxBps,
+		NetTxBps: s.TxBps,
+		Disks:    s.Disks,
+	}
+	if s.CPUPct != nil {
+		t.CPUPct = *s.CPUPct
+	}
+	if s.MemUsed != nil {
+		t.MemUsed = *s.MemUsed
+	}
+	if s.MemTotal != nil {
+		t.MemTotal = *s.MemTotal
+	}
+	if s.Load1 != nil {
+		t.Load1 = *s.Load1
+	}
+	if s.Load5 != nil {
+		t.Load5 = *s.Load5
+	}
+	if s.Load15 != nil {
+		t.Load15 = *s.Load15
+	}
+	if s.TCPConn != nil {
+		t.TCPConn = *s.TCPConn
+	}
+	return t
+}
+
+// WriteTrafficAndLiveness updates host_traffic (exact interval byte deltas)
+// and agent_last_seen without inserting another telemetry_samples_30s row when
+// a time-bucketed live sample was already persisted for this slot.
+func (i *Ingest) WriteTrafficAndLiveness(ctx context.Context, serverID int64, t agentapi.Telemetry) error {
+	tx, err := i.DB.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if t.NetRxBytes != 0 || t.NetTxBytes != 0 {
+		now := t.TS.UTC()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO host_traffic
+			(server_id, cum_bytes_up, cum_bytes_down, last_reset_at, updated_at)
+			VALUES ($1,$2,$3,$4,$4)
+			ON CONFLICT (server_id) DO UPDATE SET
+			  cum_bytes_up   = host_traffic.cum_bytes_up   + EXCLUDED.cum_bytes_up,
+			  cum_bytes_down = host_traffic.cum_bytes_down + EXCLUDED.cum_bytes_down,
+			  updated_at     = EXCLUDED.updated_at`,
+			serverID, t.NetTxBytes, t.NetRxBytes, now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE servers SET agent_last_seen=$1 WHERE id=$2",
+		i.now(), serverID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // WriteHostInventory upserts the static hardware inventory for a server.

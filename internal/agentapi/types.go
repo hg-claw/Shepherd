@@ -79,9 +79,19 @@ type HostInventory struct {
 }
 
 type LiveNetSample struct {
-	TS    time.Time `json:"ts"`
-	RxBps int64     `json:"rx_bps"`
-	TxBps int64     `json:"tx_bps"`
+	TS       time.Time `json:"ts"`
+	RxBps    int64     `json:"rx_bps"`
+	TxBps    int64     `json:"tx_bps"`
+	CPUPct   *float64  `json:"cpu_pct,omitempty"`
+	MemUsed  *int64    `json:"mem_used,omitempty"`
+	MemTotal *int64    `json:"mem_total,omitempty"`
+	MemPct   *float64  `json:"mem_pct,omitempty"`
+	DisksPct []float64 `json:"disks_pct,omitempty"`
+	Disks    []Disk    `json:"disks,omitempty"`
+	Load1    *float64  `json:"load_1,omitempty"`
+	Load5    *float64  `json:"load_5,omitempty"`
+	Load15   *float64  `json:"load_15,omitempty"`
+	TCPConn  *int      `json:"tcp_conn,omitempty"`
 }
 
 type Telemetry struct {

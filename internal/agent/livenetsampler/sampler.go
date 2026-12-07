@@ -15,24 +15,43 @@ import (
 type Sampler struct {
 	// Send is the agent's envelope sender (client.Send). Nil = no-op.
 	Send func(agentapi.Envelope) error
-	// Source returns the current rx/tx bps and ok=false to skip a tick
-	// (first call primes the underlying meter). Injected for testability.
+	// SampleSource returns a full real-time LiveNetSample (network + CPU/MEM/
+	// Disk/Load/TCP). When set, it takes precedence over Source.
+	SampleSource func() (agentapi.LiveNetSample, bool)
+	// Source is the legacy network-only sampler returning rx/tx bps and ok=false
+	// to skip a tick (first call primes the underlying meter).
 	Source func() (rxBps, txBps int64, ok bool)
 	// Interval defaults to 1s.
 	Interval time.Duration
 }
 
 func (s *Sampler) tick() {
-	if s.Send == nil || s.Source == nil {
+	if s.Send == nil {
 		return
 	}
-	rx, tx, ok := s.Source()
-	if !ok {
+	var sample agentapi.LiveNetSample
+	switch {
+	case s.SampleSource != nil:
+		var ok bool
+		sample, ok = s.SampleSource()
+		if !ok {
+			return
+		}
+		if sample.TS.IsZero() {
+			sample.TS = time.Now().UTC()
+		}
+	case s.Source != nil:
+		rx, tx, ok := s.Source()
+		if !ok {
+			return
+		}
+		sample = agentapi.LiveNetSample{
+			TS: time.Now().UTC(), RxBps: rx, TxBps: tx,
+		}
+	default:
 		return
 	}
-	env, err := agentapi.Frame(agentapi.TypeLiveNet, agentapi.LiveNetSample{
-		TS: time.Now().UTC(), RxBps: rx, TxBps: tx,
-	})
+	env, err := agentapi.Frame(agentapi.TypeLiveNet, sample)
 	if err != nil {
 		return
 	}

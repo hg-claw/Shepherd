@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,7 +72,11 @@ func main() {
 	hub := agentsvc.NewHub()
 	tQuery := &telemetrysvc.Query{DB: d}
 	liveNetHub := livenet.NewHub()
-	tIngest := &telemetrysvc.Ingest{DB: d, LiveNet: liveNetHub}
+	tIngest := &telemetrysvc.Ingest{
+		DB:             d,
+		LiveNet:        liveNetHub,
+		RecordInterval: cachedRecordInterval(settingsStore),
+	}
 	// pluginStore is constructed early so the per-plugin rollups can
 	// poll the enabled flag and short-circuit when the plugin isn't
 	// in use on this deployment. Pre-fix these goroutines ran 24/7
@@ -182,7 +188,7 @@ func main() {
 	// it; the same instance is also handed to pluginsDeps below.
 	hostExec := &plugins.HubHostExec{Hub: hub, Files: filesService, Reg: reg}
 	servers := &api.ServersAPI{
-		Servers: serverSvc, Settings: settingsStore, Query: tQuery, Hub: hub,
+		Servers: serverSvc, Settings: settingsStore, Query: tQuery, Hub: hub, LiveNet: liveNetHub,
 		InstallManager: installMgr, Tokens: agentSvc,
 		HostExec:     hostExec,
 		BuildVersion: cfg.BuildVersion,
@@ -536,6 +542,37 @@ func pluginEnabledChecker(ctx context.Context, store *plugins.Store, id string) 
 	return func() bool {
 		row, err := store.Get(ctx, id)
 		return err == nil && row.Enabled
+	}
+}
+
+// cachedRecordInterval reads default_telemetry_interval_seconds with a short
+// in-memory TTL so ~1s live telemetry frames do not hit the settings table on
+// every tick.
+func cachedRecordInterval(store *serversvc.SettingsStore) func(context.Context, int64) time.Duration {
+	var mu sync.Mutex
+	cached := 30 * time.Second
+	var expiresAt time.Time
+	return func(ctx context.Context, _ int64) time.Duration {
+		now := time.Now()
+		mu.Lock()
+		if now.Before(expiresAt) {
+			d := cached
+			mu.Unlock()
+			return d
+		}
+		mu.Unlock()
+
+		d := 30 * time.Second
+		if v, err := store.Get(ctx, "default_telemetry_interval_seconds"); err == nil {
+			if secs, err := strconv.Atoi(v); err == nil && secs >= 5 {
+				d = time.Duration(secs) * time.Second
+			}
+		}
+		mu.Lock()
+		cached = d
+		expiresAt = now.Add(15 * time.Second)
+		mu.Unlock()
+		return d
 	}
 }
 

@@ -127,3 +127,16 @@ func TestHub_SubscribeNoBackfill(t *testing.T) {
 		t.Fatalf("detached conn still received: %+v", c.got)
 	}
 }
+
+func TestHub_Latest(t *testing.T) {
+	h := NewHub()
+	if _, ok := h.Latest(1); ok {
+		t.Fatal("expected ok=false before any Publish")
+	}
+	cpu := 37.5
+	h.Publish(1, agentapi.LiveNetSample{RxBps: 10, TxBps: 20, CPUPct: &cpu})
+	got, ok := h.Latest(1)
+	if !ok || got.RxBps != 10 || got.CPUPct == nil || *got.CPUPct != 37.5 {
+		t.Fatalf("unexpected latest: %+v ok=%v", got, ok)
+	}
+}

@@ -63,13 +63,25 @@ vi.mock('@/api/public', () => ({
   }),
 }))
 
-const liveMap: Record<number, { rx_bps: number; tx_bps: number }> = {
-  [serverA.id]: { rx_bps: 999_000, tx_bps: 111_000 },
+const liveMap: Record<
+  number,
+  {
+    rx_bps: number
+    tx_bps: number
+    cpu_pct?: number
+    mem_pct?: number
+    disks_pct?: number[]
+    load_1?: number
+    tcp_conn?: number
+  }
+> = {
+  [serverA.id]: { rx_bps: 999_000, tx_bps: 111_000, cpu_pct: 77.7, mem_pct: 68.5 },
 }
 
 vi.mock('@/api/wallLive', () => ({
   useWallLiveConnection: () => {},
   useWallLiveStore: (sel: (s: { live: typeof liveMap }) => unknown) => sel({ live: liveMap }),
+  useLiveNet: (id: number) => liveMap[id],
 }))
 
 vi.mock('@/components/LiveNetCell', () => ({
@@ -173,6 +185,14 @@ describe('Wall — public probe dashboard', () => {
     // The value appears in both the StatCard strip (Realtime) and the table row.
     const matches = screen.getAllByText((content) => content.includes(liveRx))
     expect(matches.length).toBeGreaterThan(0)
+  })
+
+  it('shows live CPU and MEM values — live overrides polled', () => {
+    renderPage()
+    // Polled serverA has cpu_pct=45, mem_pct=60; liveMap overrides to 77.7 -> 78% / 68.5 -> 69%
+    expect(screen.getAllByText('78%').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('69%').length).toBeGreaterThan(0)
+    expect(screen.queryByText('45%')).toBeNull()
   })
 
   it('group headers show X/Y online string', () => {

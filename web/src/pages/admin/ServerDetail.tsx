@@ -128,19 +128,35 @@ export default function AdminServerDetail() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard
           label={t('metric.cpu', 'CPU')}
-          value={isOnline && points.length > 0 ? `${(points[points.length - 1].cpu_pct ?? 0).toFixed(0)}%` : '—'}
+          value={
+            isOnline && (live.cpu != null || points.length > 0)
+              ? `${(live.cpu ?? points[points.length - 1]?.cpu_pct ?? 0).toFixed(0)}%`
+              : '—'
+          }
         />
         <StatCard
           label={t('metric.mem', 'MEM')}
-          value={isOnline && points.length > 0 ? `${(pct(points[points.length - 1].mem_used, points[points.length - 1].mem_total) ?? 0).toFixed(0)}%` : '—'}
+          value={
+            isOnline && (live.memPct != null || points.length > 0)
+              ? `${(live.memPct ?? pct(points[points.length - 1]?.mem_used, points[points.length - 1]?.mem_total) ?? 0).toFixed(0)}%`
+              : '—'
+          }
         />
         <StatCard
           label={t('metric.load1', 'LOAD-1')}
-          value={isOnline && points.length > 0 ? (points[points.length - 1].load_1 ?? 0).toFixed(2) : '—'}
+          value={
+            isOnline && (live.load1 != null || points.length > 0)
+              ? (live.load1 ?? points[points.length - 1]?.load_1 ?? 0).toFixed(2)
+              : '—'
+          }
         />
         <StatCard
           label={t('metric.tcp_conn', 'TCP conn')}
-          value={isOnline && points.length > 0 ? (points[points.length - 1].tcp_conn ?? 0).toString() : '—'}
+          value={
+            isOnline && (live.tcpConn != null || points.length > 0)
+              ? (live.tcpConn ?? points[points.length - 1]?.tcp_conn ?? 0).toString()
+              : '—'
+          }
         />
       </div>
 

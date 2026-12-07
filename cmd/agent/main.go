@@ -76,13 +76,10 @@ func main() {
 	netqSampler := &netqualitysampler.Sampler{Send: client.Send}
 	client.NetqualitySampler = netqSampler
 
-	liveNetMeter := &collector.NetMeter{}
+	liveSampler := &collector.LiveSampler{}
 	liveNetSampler := &livenetsampler.Sampler{
-		Send: client.Send,
-		Source: func() (int64, int64, bool) {
-			rx, tx, _, _, ok := liveNetMeter.Sample()
-			return rx, tx, ok
-		},
+		Send:         client.Send,
+		SampleSource: liveSampler.Sample,
 	}
 	client.LiveNetSampler = liveNetSampler
 

@@ -23,6 +23,7 @@ import {
   type PublicCard,
   type NetqualityISPSummary,
 } from '@/api/public'
+import { useLiveNet } from '@/api/wallLive'
 import type { Range } from '@/api/servers'
 import { bps, bytes, pct } from '@/lib/bytes'
 import { relativeTime } from '@/lib/time'
@@ -79,6 +80,7 @@ export function PublicServerDetailView({
 
   const tele = usePublicTelemetry(card.id, range)
   const netq = usePublicNetquality(card.id, range)
+  const live = useLiveNet(card.id)
 
   const points = tele.data ?? []
   const cpuSeries = points.map((p) => ({ ts: p.ts, v: p.cpu_pct ?? 0 }))
@@ -92,11 +94,23 @@ export function PublicServerDetailView({
   const peakLoad = loadSeries.length ? Math.max(...loadSeries.map((p) => p.v)) : null
 
   const latest = card.latest
-  const { kind, label } = statusKind(card)
-  const cpuVal = latest?.cpu_pct ?? 0
-  const memVal = latest?.mem_pct ?? 0
-  const diskVal = latest?.disks_pct?.[0] ?? 0
-  const lastSeenLabel = lastSeenStr(card, t)
+  const hasMetrics = card.online && (latest != null || live?.cpu_pct != null)
+  const cpuVal = live?.cpu_pct ?? latest?.cpu_pct ?? 0
+  const memVal = live?.mem_pct ?? latest?.mem_pct ?? 0
+  const disksPct = live?.disks_pct ?? latest?.disks_pct ?? []
+  const diskVal = disksPct[0] ?? 0
+  const load1Val = live?.load_1 ?? latest?.load_1 ?? 0
+  const tcpVal = live?.tcp_conn ?? latest?.tcp_conn ?? 0
+  const { kind, label } = statusKind({
+    online: card.online,
+    latest: hasMetrics
+      ? { cpu_pct: cpuVal, mem_pct: memVal, disks_pct: disksPct }
+      : undefined,
+  })
+  const lastSeenLabel = lastSeenStr(
+    { online: card.online, latest: live?.ts ? { ts: live.ts } : latest },
+    t,
+  )
   const rangeStr = rangeLabel(range, t)
 
   const hasNetqSummary = (card.netquality?.length ?? 0) > 0
@@ -162,30 +176,30 @@ export function PublicServerDetailView({
           icon={Cpu}
           iconClass="text-metric-cpu"
           label="CPU"
-          value={card.online && latest ? `${cpuVal.toFixed(1)}%` : '—'}
-          pct={card.online && latest ? cpuVal : 0}
+          value={hasMetrics ? `${cpuVal.toFixed(1)}%` : '—'}
+          pct={hasMetrics ? cpuVal : 0}
           barClass={cpuVal >= 92 ? 'bg-err' : cpuVal >= 80 ? 'bg-warn' : 'bg-metric-cpu'}
-          sub={card.online && latest ? `load ${latest.load_1.toFixed(2)}` : t('wall.offline', 'offline')}
+          sub={hasMetrics ? `load ${load1Val.toFixed(2)}` : t('wall.offline', 'offline')}
         />
         <GaugeCard
           icon={MemoryStick}
           iconClass="text-metric-mem"
           label={t('wall.col.memory', 'Memory')}
-          value={card.online && latest ? `${memVal.toFixed(1)}%` : '—'}
-          pct={card.online && latest ? memVal : 0}
+          value={hasMetrics ? `${memVal.toFixed(1)}%` : '—'}
+          pct={hasMetrics ? memVal : 0}
           barClass={memVal >= 92 ? 'bg-err' : memVal >= 80 ? 'bg-warn' : 'bg-metric-mem'}
-          sub={card.online && latest ? `TCP ${latest.tcp_conn.toLocaleString()}` : '—'}
+          sub={hasMetrics ? `TCP ${tcpVal.toLocaleString()}` : '—'}
         />
         <GaugeCard
           icon={HardDrive}
           iconClass="text-metric-disk"
           label={t('wall.col.disk', 'Disk')}
-          value={card.online && latest ? `${diskVal.toFixed(1)}%` : '—'}
-          pct={card.online && latest ? diskVal : 0}
+          value={hasMetrics ? `${diskVal.toFixed(1)}%` : '—'}
+          pct={hasMetrics ? diskVal : 0}
           barClass={diskVal >= 92 ? 'bg-err' : diskVal >= 80 ? 'bg-warn' : 'bg-metric-disk'}
           sub={
-            latest?.disks_pct && latest.disks_pct.length > 1
-              ? `${latest.disks_pct.length} mounts`
+            disksPct.length > 1
+              ? `${disksPct.length} mounts`
               : t('metric.disk', 'Disk')
           }
         />
@@ -194,11 +208,11 @@ export function PublicServerDetailView({
             <span>{t('wall.col.network', 'Network ↓↑')}</span>
             <ArrowDownUp className="h-3.5 w-3.5 text-metric-tx" />
           </div>
-          {card.online && latest ? (
+          {hasMetrics ? (
             <LiveNetCell
               id={card.id}
-              fallbackRx={latest.net_rx_bps ?? 0}
-              fallbackTx={latest.net_tx_bps ?? 0}
+              fallbackRx={latest?.net_rx_bps ?? 0}
+              fallbackTx={latest?.net_tx_bps ?? 0}
             >
               {(rx, tx) => (
                 <div className="font-mono tabular-nums space-y-0.5">

@@ -46,3 +46,31 @@ func TestTaggingConn_WrapsWithServerID(t *testing.T) {
 		t.Fatalf("bad frame: %+v", f)
 	}
 }
+
+func TestTaggingConn_ForwardsLiveTelemetryFields(t *testing.T) {
+	inner := &captureConn{}
+	tc := &taggingConn{serverID: 7, inner: inner}
+	cpu := 37.5
+	memPct := 62.0
+	load1 := 1.15
+	tcp := 48
+	err := tc.WriteJSON(agentapi.LiveNetSample{
+		RxBps:    120,
+		TxBps:    240,
+		CPUPct:   &cpu,
+		MemPct:   &memPct,
+		DisksPct: []float64{25.5},
+		Load1:    &load1,
+		TCPConn:  &tcp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, ok := inner.got[0].(wallLiveFrame)
+	if !ok {
+		t.Fatalf("expected wallLiveFrame, got %T", inner.got[0])
+	}
+	if f.ServerID != 7 || f.CPUPct == nil || *f.CPUPct != 37.5 || f.MemPct == nil || *f.MemPct != 62.0 || len(f.DisksPct) != 1 || f.Load1 == nil || *f.Load1 != 1.15 || f.TCPConn == nil || *f.TCPConn != 48 {
+		t.Fatalf("unexpected forwarded frame: %+v", f)
+	}
+}

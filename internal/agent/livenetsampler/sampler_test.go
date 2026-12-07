@@ -24,6 +24,39 @@ func TestTick_SendsWhenOK(t *testing.T) {
 	}
 }
 
+func TestTick_SampleSourceEmitsLiveTelemetry(t *testing.T) {
+	var sent []agentapi.Envelope
+	cpu := 28.4
+	memPct := 55.2
+	load1 := 0.91
+	tcp := 34
+	s := &Sampler{
+		Send: func(e agentapi.Envelope) error { sent = append(sent, e); return nil },
+		SampleSource: func() (agentapi.LiveNetSample, bool) {
+			return agentapi.LiveNetSample{
+				RxBps:    500,
+				TxBps:    700,
+				CPUPct:   &cpu,
+				MemPct:   &memPct,
+				DisksPct: []float64{40.5},
+				Load1:    &load1,
+				TCPConn:  &tcp,
+			}, true
+		},
+	}
+	s.tick()
+	if len(sent) != 1 || sent[0].Type != agentapi.TypeLiveNet {
+		t.Fatalf("expected one live.net frame, got %+v", sent)
+	}
+	var p agentapi.LiveNetSample
+	if err := sent[0].Decode(&p); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if p.RxBps != 500 || p.TxBps != 700 || p.CPUPct == nil || *p.CPUPct != 28.4 || p.MemPct == nil || *p.MemPct != 55.2 || p.TCPConn == nil || *p.TCPConn != 34 {
+		t.Fatalf("unexpected payload: %+v", p)
+	}
+}
+
 func TestTick_SkipsWhenNotOK(t *testing.T) {
 	called := false
 	s := &Sampler{

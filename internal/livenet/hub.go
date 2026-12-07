@@ -115,6 +115,17 @@ func (h *Hub) Subscribe(serverID int64, c Conn) func() {
 	return func() { h.remove(serverID, c) }
 }
 
+// Latest returns the most recent in-memory live sample for serverID, if any.
+func (h *Hub) Latest(serverID int64) (agentapi.LiveNetSample, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.servers[serverID]
+	if st == nil || len(st.ring) == 0 {
+		return agentapi.LiveNetSample{}, false
+	}
+	return st.ring[len(st.ring)-1], true
+}
+
 // remove deregisters a watcher (idempotent).
 func (h *Hub) remove(serverID int64, c Conn) {
 	h.mu.Lock()

@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { usePublicServers, type PublicCard, type NetqualityISPSummary } from '@/api/public'
-import { useWallLiveConnection, useWallLiveStore } from '@/api/wallLive'
+import { useLiveNet, useWallLiveConnection, useWallLiveStore } from '@/api/wallLive'
 import { LiveNetCell } from '@/components/LiveNetCell'
 import { DottedGlobe } from '@/components/DottedGlobe'
 import { PublicServerDetailView } from '@/components/PublicServerDetailView'
@@ -121,11 +121,11 @@ export default function Wall() {
       if (a.online !== b.online) return a.online ? -1 : 1
       switch (sortKey) {
         case 'cpu':
-          return (b.latest?.cpu_pct ?? -1) - (a.latest?.cpu_pct ?? -1)
+          return (live[b.id]?.cpu_pct ?? b.latest?.cpu_pct ?? -1) - (live[a.id]?.cpu_pct ?? a.latest?.cpu_pct ?? -1)
         case 'mem':
-          return (b.latest?.mem_pct ?? -1) - (a.latest?.mem_pct ?? -1)
+          return (live[b.id]?.mem_pct ?? b.latest?.mem_pct ?? -1) - (live[a.id]?.mem_pct ?? a.latest?.mem_pct ?? -1)
         case 'disk':
-          return (b.latest?.disks_pct?.[0] ?? -1) - (a.latest?.disks_pct?.[0] ?? -1)
+          return (live[b.id]?.disks_pct?.[0] ?? b.latest?.disks_pct?.[0] ?? -1) - (live[a.id]?.disks_pct?.[0] ?? a.latest?.disks_pct?.[0] ?? -1)
         case 'rx': {
           const arx = live[a.id]?.rx_bps ?? a.latest?.net_rx_bps ?? 0
           const brx = live[b.id]?.rx_bps ?? b.latest?.net_rx_bps ?? 0
@@ -144,7 +144,7 @@ export default function Wall() {
         case 'latency':
           return (avgLatency(a) ?? 99999) - (avgLatency(b) ?? 99999)
         case 'load':
-          return (b.latest?.load_1 ?? -1) - (a.latest?.load_1 ?? -1)
+          return (live[b.id]?.load_1 ?? b.latest?.load_1 ?? -1) - (live[a.id]?.load_1 ?? a.latest?.load_1 ?? -1)
         default:
           return a.alias.localeCompare(b.alias)
       }
@@ -553,94 +553,105 @@ function ServerListTable({
       </TableHeader>
       <TableBody className="[&_td]:px-3.5 [&_td]:py-2.5">
         {servers.map((s) => (
-          <TableRow
-            key={s.id}
-            className="cursor-pointer"
-            role="button"
-            tabIndex={0}
-            onClick={() => onSelect(s.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onSelect(s.id)
-              }
-            }}
-          >
-            {/* Node */}
-            <TableCell>
-              <span className="flex items-center gap-2 min-w-0">
-                <OnlineDot online={s.online} />
-                <CountryFlag code={s.country_code} />
-                <span className="font-mono font-medium truncate">{s.alias}</span>
-              </span>
-            </TableCell>
-            {/* Platform */}
-            <TableCell>
-              {s.online ? (
-                <span className="font-mono text-xs text-muted-foreground">
-                  {s.platform ?? ''}
-                  {s.arch ? <span className="text-fg-dim"> · {s.arch}</span> : null}
-                </span>
-              ) : (
-                <span className="text-fg-dim">—</span>
-              )}
-            </TableCell>
-            {/* CPU */}
-            <TableCell>
-              {s.online && s.latest != null ? (
-                <MetricBar label="" value={s.latest.cpu_pct} channel="cpu" />
-              ) : (
-                <span className="text-fg-dim">—</span>
-              )}
-            </TableCell>
-            {/* Memory */}
-            <TableCell>
-              {s.online && s.latest != null ? (
-                <MetricBar label="" value={s.latest.mem_pct} channel="mem" />
-              ) : (
-                <span className="text-fg-dim">—</span>
-              )}
-            </TableCell>
-            {/* Disk */}
-            <TableCell>
-              {s.online && s.latest != null ? (
-                <MetricBar label="" value={s.latest.disks_pct?.[0] ?? 0} channel="disk" />
-              ) : (
-                <span className="text-fg-dim">—</span>
-              )}
-            </TableCell>
-            {/* Network ↓↑ */}
-            <TableCell>
-              {s.online ? (
-                <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs whitespace-nowrap">
-                  <LiveNetCell id={s.id} fallbackRx={s.latest?.net_rx_bps ?? 0} fallbackTx={s.latest?.net_tx_bps ?? 0}>
-                    {(rx, tx) => (
-                      <>
-                        <span className="text-metric-rx">↓ {bps(rx)}</span>
-                        <span className="text-metric-tx">↑ {bps(tx)}</span>
-                      </>
-                    )}
-                  </LiveNetCell>
-                </div>
-              ) : (
-                <span className="text-fg-dim">—</span>
-              )}
-            </TableCell>
-            {/* Traffic ↓↑ */}
-            <TableCell>
-              <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs text-muted-foreground whitespace-nowrap">
-                <span>↓ {bytes(s.traffic_rx_bytes ?? 0)}</span>
-                <span>↑ {bytes(s.traffic_tx_bytes ?? 0)}</span>
-              </div>
-            </TableCell>
-            {/* Load */}
-            <TableCell className="text-right font-mono tabular-nums text-sm">
-              {s.online && s.latest != null ? s.latest.load_1.toFixed(2) : <span className="text-fg-dim">—</span>}
-            </TableCell>
-          </TableRow>
+          <ServerListRow key={s.id} server={s} onSelect={() => onSelect(s.id)} />
         ))}
       </TableBody>
     </Table>
+  )
+}
+
+function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: () => void }) {
+  const live = useLiveNet(s.id)
+  const cpuPct = live?.cpu_pct ?? s.latest?.cpu_pct
+  const memPct = live?.mem_pct ?? s.latest?.mem_pct
+  const diskPct = live?.disks_pct?.[0] ?? s.latest?.disks_pct?.[0]
+  const load1 = live?.load_1 ?? s.latest?.load_1
+
+  return (
+    <TableRow
+      className="cursor-pointer"
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+    >
+      {/* Node */}
+      <TableCell>
+        <span className="flex items-center gap-2 min-w-0">
+          <OnlineDot online={s.online} />
+          <CountryFlag code={s.country_code} />
+          <span className="font-mono font-medium truncate">{s.alias}</span>
+        </span>
+      </TableCell>
+      {/* Platform */}
+      <TableCell>
+        {s.online ? (
+          <span className="font-mono text-xs text-muted-foreground">
+            {s.platform ?? ''}
+            {s.arch ? <span className="text-fg-dim"> · {s.arch}</span> : null}
+          </span>
+        ) : (
+          <span className="text-fg-dim">—</span>
+        )}
+      </TableCell>
+      {/* CPU */}
+      <TableCell>
+        {s.online && cpuPct != null ? (
+          <MetricBar label="" value={cpuPct} channel="cpu" />
+        ) : (
+          <span className="text-fg-dim">—</span>
+        )}
+      </TableCell>
+      {/* Memory */}
+      <TableCell>
+        {s.online && memPct != null ? (
+          <MetricBar label="" value={memPct} channel="mem" />
+        ) : (
+          <span className="text-fg-dim">—</span>
+        )}
+      </TableCell>
+      {/* Disk */}
+      <TableCell>
+        {s.online && diskPct != null ? (
+          <MetricBar label="" value={diskPct} channel="disk" />
+        ) : (
+          <span className="text-fg-dim">—</span>
+        )}
+      </TableCell>
+      {/* Network ↓↑ */}
+      <TableCell>
+        {s.online ? (
+          <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs whitespace-nowrap">
+            <LiveNetCell id={s.id} fallbackRx={s.latest?.net_rx_bps ?? 0} fallbackTx={s.latest?.net_tx_bps ?? 0}>
+              {(rx, tx) => (
+                <>
+                  <span className="text-metric-rx">↓ {bps(rx)}</span>
+                  <span className="text-metric-tx">↑ {bps(tx)}</span>
+                </>
+              )}
+            </LiveNetCell>
+          </div>
+        ) : (
+          <span className="text-fg-dim">—</span>
+        )}
+      </TableCell>
+      {/* Traffic ↓↑ */}
+      <TableCell>
+        <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs text-muted-foreground whitespace-nowrap">
+          <span>↓ {bytes(s.traffic_rx_bytes ?? 0)}</span>
+          <span>↑ {bytes(s.traffic_tx_bytes ?? 0)}</span>
+        </div>
+      </TableCell>
+      {/* Load */}
+      <TableCell className="text-right font-mono tabular-nums text-sm">
+        {s.online && load1 != null ? load1.toFixed(2) : <span className="text-fg-dim">—</span>}
+      </TableCell>
+    </TableRow>
   )
 }
 
@@ -654,9 +665,16 @@ function WallServerCard({
   onSelect: () => void
 }) {
   const { t } = useTranslation()
+  const live = useLiveNet(s.id)
   const l = s.latest
-  const diskPct = l?.disks_pct?.[0] ?? 0
-  const top = !s.online || !l ? -1 : Math.max(l.cpu_pct ?? 0, l.mem_pct ?? 0, ...(l.disks_pct ?? []))
+  const hasMetrics = s.online && (l != null || live?.cpu_pct != null)
+  const cpuPct = live?.cpu_pct ?? l?.cpu_pct ?? 0
+  const memPct = live?.mem_pct ?? l?.mem_pct ?? 0
+  const disksPct = live?.disks_pct ?? l?.disks_pct ?? []
+  const diskPct = disksPct[0] ?? 0
+  const load1 = live?.load_1 ?? l?.load_1 ?? 0
+  const tcpConn = live?.tcp_conn ?? l?.tcp_conn ?? 0
+  const top = !hasMetrics ? -1 : Math.max(cpuPct, memPct, ...disksPct)
   const st: 'ok' | 'warn' | 'err' | 'offline' = !s.online
     ? 'offline'
     : top >= 92
@@ -701,12 +719,12 @@ function WallServerCard({
         )}
       </div>
 
-      {s.online && l ? (
+      {hasMetrics ? (
         <>
           {/* 2×2 Color-Coded Quad Metric Bars (DStatus signature) */}
           <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-            <QuadBar label="CPU" valueText={`${l.cpu_pct.toFixed(1)}%`} pct={l.cpu_pct} channel="cpu" />
-            <QuadBar label={t('metric.mem', 'MEM')} valueText={`${l.mem_pct.toFixed(1)}%`} pct={l.mem_pct} channel="mem" />
+            <QuadBar label="CPU" valueText={`${cpuPct.toFixed(1)}%`} pct={cpuPct} channel="cpu" />
+            <QuadBar label={t('metric.mem', 'MEM')} valueText={`${memPct.toFixed(1)}%`} pct={memPct} channel="mem" />
             <QuadBar label={t('metric.disk', 'DSK')} valueText={`${diskPct.toFixed(0)}%`} pct={diskPct} channel="disk" />
             <QuadBar
               label={t('wall.stat.traffic', 'Traffic')}
@@ -718,7 +736,7 @@ function WallServerCard({
 
           {/* Dual-column realtime Rx/Tx + paired cumulative traffic */}
           <div className="grid grid-cols-2 gap-2.5 py-2 border-y border-border/70 font-mono tabular-nums">
-            <LiveNetCell id={s.id} fallbackRx={l.net_rx_bps ?? 0} fallbackTx={l.net_tx_bps ?? 0}>
+            <LiveNetCell id={s.id} fallbackRx={l?.net_rx_bps ?? 0} fallbackTx={l?.net_tx_bps ?? 0}>
               {(rx, tx) => (
                 <>
                   <div>
@@ -753,10 +771,10 @@ function WallServerCard({
               ) : (
                 <>
                   <span className="text-muted-foreground">
-                    load <b className="text-foreground">{l.load_1.toFixed(2)}</b>
+                    load <b className="text-foreground">{load1.toFixed(2)}</b>
                   </span>
                   <span className="text-muted-foreground">
-                    TCP <b className="text-foreground">{l.tcp_conn}</b>
+                    TCP <b className="text-foreground">{tcpConn}</b>
                   </span>
                 </>
               )}
@@ -786,7 +804,7 @@ function WallServerCard({
               <span className="text-fg-dim">{t('wall.ungrouped', 'Ungrouped')}</span>
             )}
             <span className="text-muted-foreground">
-              load {l.load_1.toFixed(2)}
+              load {load1.toFixed(2)}
             </span>
           </div>
         </>

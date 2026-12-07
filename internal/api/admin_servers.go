@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hg-claw/Shepherd/internal/agentapi"
 	"github.com/hg-claw/Shepherd/internal/agentsvc"
 	"github.com/hg-claw/Shepherd/internal/ghmirror"
 	"github.com/hg-claw/Shepherd/internal/installer"
+	"github.com/hg-claw/Shepherd/internal/livenet"
 	"github.com/hg-claw/Shepherd/internal/serversvc"
 	"github.com/hg-claw/Shepherd/internal/telemetrysvc"
 )
@@ -28,6 +30,7 @@ type ServersAPI struct {
 	Settings       *serversvc.SettingsStore
 	Query          *telemetrysvc.Query
 	Hub            *agentsvc.Hub
+	LiveNet        *livenet.Hub // optional; overlays ~1s live telemetry on List(?with=latest)
 	InstallManager *serversvc.InstallManager
 	Tokens         *agentsvc.Service // for repair; also provides ListIPCandidates
 	HostExec       hostExecer        // for UpdateAgent / BatchUpdateAgent
@@ -62,9 +65,57 @@ func (a *ServersAPI) List(w http.ResponseWriter, r *http.Request) {
 	latestByID, _ := a.Query.LatestForAll(r.Context(), ids)
 	out := make([]wrapped, 0, len(servers))
 	for _, s := range servers {
-		out = append(out, wrapped{Server: s, Latest: latestByID[s.ID], Connected: a.hubIsOnline(s.ID)})
+		pt := latestByID[s.ID]
+		if a.LiveNet != nil {
+			if liveSample, ok := a.LiveNet.Latest(s.ID); ok && time.Since(liveSample.TS) <= 90*time.Second {
+				pt = overlayAdminLive(pt, liveSample)
+			}
+		}
+		out = append(out, wrapped{Server: s, Latest: pt, Connected: a.hubIsOnline(s.ID)})
 	}
 	writeJSON(w, 200, out)
+}
+
+func overlayAdminLive(cur *telemetrysvc.Point, s agentapi.LiveNetSample) *telemetrysvc.Point {
+	var out telemetrysvc.Point
+	if cur != nil {
+		out = *cur
+	} else if s.CPUPct == nil {
+		return nil
+	}
+	if !s.TS.IsZero() && s.TS.After(out.TS) {
+		out.TS = s.TS
+	}
+	rx, tx := s.RxBps, s.TxBps
+	out.NetRxBps = &rx
+	out.NetTxBps = &tx
+	if s.CPUPct != nil {
+		v := *s.CPUPct
+		out.CPU = &v
+	}
+	if s.MemUsed != nil {
+		v := *s.MemUsed
+		out.MemUsed = &v
+	}
+	if s.MemTotal != nil {
+		v := *s.MemTotal
+		out.MemTotal = &v
+	}
+	if s.Load1 != nil {
+		v := *s.Load1
+		out.Load1 = &v
+	}
+	if s.TCPConn != nil {
+		v := *s.TCPConn
+		out.TCPConn = &v
+	}
+	if len(s.Disks) > 0 {
+		if b, err := json.Marshal(s.Disks); err == nil {
+			str := string(b)
+			out.DisksJSON = &str
+		}
+	}
+	return &out
 }
 
 type createReq struct {

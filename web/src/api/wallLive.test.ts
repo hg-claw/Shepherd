@@ -15,6 +15,28 @@ describe('wallLive store', () => {
     expect(after[2]).toEqual({ rx_bps: 31, tx_bps: 41 })
   })
 
+  it('setFrame stores optional live CPU/MEM/Disk/Load/TCP telemetry', () => {
+    const s = useWallLiveStore.getState()
+    s.setFrame(5, 100, 200, {
+      ts: '2026-04-17T00:00:01Z',
+      cpu_pct: 42.5,
+      mem_pct: 61.2,
+      disks_pct: [33.1],
+      load_1: 0.75,
+      tcp_conn: 18,
+    })
+    expect(useWallLiveStore.getState().live[5]).toEqual({
+      rx_bps: 100,
+      tx_bps: 200,
+      ts: '2026-04-17T00:00:01Z',
+      cpu_pct: 42.5,
+      mem_pct: 61.2,
+      disks_pct: [33.1],
+      load_1: 0.75,
+      tcp_conn: 18,
+    })
+  })
+
   it('setConnected toggles', () => {
     useWallLiveStore.getState().setConnected(true)
     expect(useWallLiveStore.getState().connected).toBe(true)

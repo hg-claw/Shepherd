@@ -16,6 +16,32 @@
     "offline": "offline",
     "no_servers": "No public servers",
     "ungrouped": "Ungrouped",
+    "nav_home": "Status",
+    "nav_admin": "Admin",
+    "latency": "Latency",
+    "loss": "Loss",
+    "heartbeat": "Recent health",
+    "quick_inspect": "Quick preview",
+    "open_full_detail": "Open full telemetry",
+    "hero": {
+      "nodes": "Node status",
+      "network": "Network overview",
+      "regions": "regions",
+      "groups": "groups"
+    },
+    "sort": {
+      "label": "Sort",
+      "default": "Default",
+      "mem": "Memory ↓",
+      "disk": "Disk ↓",
+      "rx": "Download ↓",
+      "tx": "Upload ↓",
+      "traffic": "Traffic ↓",
+      "latency": "Latency ↑",
+      "load": "Load ↓",
+      "collapse": "Hide",
+      "expand": "Sort"
+    },
     "stat": {
       "total": "Hosts",
       "nodes": "Nodes",
@@ -100,7 +126,20 @@
     "label": "Theme",
     "light": "Light",
     "dark": "Dark",
-    "system": "System"
+    "system": "System",
+    "accent": {
+      "label": "Accent",
+      "cobalt": "Cobalt",
+      "emerald": "Emerald",
+      "violet": "Violet",
+      "cyan": "Cyan",
+      "amber": "Amber"
+    }
+  },
+  "cmdk": {
+    "title": "Command palette",
+    "trigger": "Quick search…",
+    "placeholder": "Search hosts, plugins, or pages…"
   },
   "nav": {
     "menu": "Menu",

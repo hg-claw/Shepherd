@@ -20,13 +20,16 @@
         try {
           var raw = localStorage.getItem('shepherd-ui')
           var mode = 'system'
+          var accent = 'cobalt'
           if (raw) {
             var parsed = JSON.parse(raw)
             if (parsed && parsed.state && parsed.state.themeMode) mode = parsed.state.themeMode
+            if (parsed && parsed.state && parsed.state.accentColor) accent = parsed.state.accentColor
           }
           var sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches
           var dark = mode === 'dark' || (mode === 'system' && sysDark)
           if (dark) document.documentElement.classList.add('dark')
+          if (accent && accent !== 'cobalt') document.documentElement.setAttribute('data-accent', accent)
         } catch (e) {}
       })()
     </script>

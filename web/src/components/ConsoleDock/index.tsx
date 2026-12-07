@@ -24,11 +24,14 @@ export function ConsoleDock() {
       {/* Tab bar */}
       <div
         className={cn(
-          'flex items-center gap-1 px-2 py-1 overflow-x-auto shrink-0',
-          'bg-console',
+          'flex items-center gap-1.5 px-3 py-1 overflow-x-auto shrink-0',
+          'bg-console-elev/70',
           !collapsed && 'border-b border-console-border',
         )}
       >
+        <span className="text-2xs uppercase tracking-[0.08em] text-console-muted/80 mr-1.5 hidden sm:inline shrink-0">
+          Console
+        </span>
         {/* Tabs */}
         <div className="flex gap-1 flex-1 min-w-0 overflow-x-auto">
           {tabs.map((t) => (
@@ -39,11 +42,11 @@ export function ConsoleDock() {
                 setCollapsed(false)
               }}
               className={cn(
-                'group flex items-center gap-1.5 px-2.5 py-1 text-2xs rounded-sm shrink-0 max-w-[12rem]',
-                'transition-colors',
+                'group flex items-center gap-1.5 px-2.5 py-1 text-2xs rounded-md shrink-0 max-w-[13rem]',
+                'border transition-colors',
                 t.id === active
-                  ? 'bg-console-elev text-console-fg'
-                  : 'bg-console-elev/60 text-console-muted hover:bg-console-elev hover:text-console-fg',
+                  ? 'bg-accent/35 border-primary/40 text-console-fg font-medium'
+                  : 'bg-console/50 border-transparent text-console-muted hover:bg-console-elev hover:text-console-fg',
                 t.status === 'exited' && 'opacity-60',
               )}
             >

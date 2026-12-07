@@ -184,4 +184,16 @@ describe('Wall — public probe dashboard', () => {
     // "linux · amd64" is only visible in the grid card
     expect(screen.getByText('linux · amd64')).toBeTruthy()
   })
+
+  it('filters servers when clicking a country chip', () => {
+    renderPage()
+    // Both alpha (DE) and beta (US) are initially present
+    expect(screen.getByText('alpha')).toBeTruthy()
+    expect(screen.getByText('beta')).toBeTruthy()
+    // Click the DE country chip -> beta should disappear
+    const deChip = screen.getByText('DE').closest('button')!
+    fireEvent.click(deChip)
+    expect(screen.getByText('alpha')).toBeTruthy()
+    expect(screen.queryByText('beta')).toBeNull()
+  })
 })

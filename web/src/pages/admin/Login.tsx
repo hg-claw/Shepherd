@@ -42,17 +42,14 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col bg-background text-foreground">
-      <header className="border-b">
-        <div className="container flex h-14 items-center justify-between px-4 sm:px-6">
-          <span className="flex items-center gap-2 font-mono">
-            <span
-              className="inline-block h-2 w-2 rounded-full bg-primary shadow-[0_0_8px_hsl(var(--glow-primary)/0.7)]"
-              aria-hidden
-            />
-            <span className="text-muted-foreground text-sm">[</span>
-            <span className="text-sm font-semibold tracking-[0.18em] uppercase">{t('app.name')}</span>
-            <span className="text-muted-foreground text-sm">]</span>
+    <div className="min-h-dvh flex flex-col bg-background text-foreground shep-canvas-glow">
+      <header className="border-b bg-elev/85 backdrop-blur-md">
+        <div className="container flex h-12 items-center justify-between px-4 sm:px-6">
+          <span className="flex items-center gap-2.5">
+            <span className="grid place-items-center h-6 w-6 rounded-md bg-primary text-primary-foreground font-mono font-bold text-xs shadow-[0_0_12px_hsl(var(--glow-primary)/0.45)]">
+              Sh
+            </span>
+            <span className="text-sm font-semibold tracking-tight">{t('app.name')}</span>
           </span>
           <div className="flex items-center gap-1 sm:gap-2">
             <ThemeToggle />
@@ -61,9 +58,9 @@ export default function Login() {
         </div>
       </header>
       <main className="flex flex-1 items-center justify-center px-4 py-8">
-        <Card className="w-full max-w-sm">
+        <Card className="w-full max-w-sm shep-card">
           <CardHeader>
-            <CardTitle>{t('auth.login')}</CardTitle>
+            <CardTitle className="text-lg font-semibold tracking-tight">{t('auth.login')}</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">

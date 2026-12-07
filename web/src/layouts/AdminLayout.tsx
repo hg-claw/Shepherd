@@ -13,9 +13,11 @@ import {
   FolderTree,
   Puzzle,
   Globe,
+  Search,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { LangToggle } from '@/components/LangToggle'
+import { CommandPalette } from '@/components/CommandPalette'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
 import { useAuth } from '@/store/auth'
@@ -38,7 +40,7 @@ type NavSection = { label: string; items: NavItem[] }
 function BrandMark() {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="grid place-items-center h-[22px] w-[22px] rounded-[5px] bg-foreground text-background font-mono font-bold text-xs">
+      <span className="grid place-items-center h-6 w-6 rounded-md bg-primary text-primary-foreground font-mono font-bold text-xs shadow-[0_0_12px_hsl(var(--glow-primary)/0.45)]">
         Sh
       </span>
       <span className="font-semibold tracking-tight text-sm">Shepherd</span>
@@ -55,6 +57,7 @@ export function AdminLayout() {
   const versionQ = useVersion()
   const params = useParams()
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [cmdkOpen, setCmdkOpen] = useState(false)
   const recentIds = useRecentHosts()
   // The Recent-hosts sidebar dot is computed from agent_last_seen on
   // every render. Without a periodic refetch + re-render, the dot freezes
@@ -114,16 +117,23 @@ export function AdminLayout() {
           {sec.items.map((it) => {
             const active = isActive(it.to)
             const cls = cn(
-              'flex items-center gap-2.5 h-[30px] px-2.5 rounded-md text-sm transition-colors',
+              'flex items-center gap-2.5 h-8 px-2.5 rounded-lg text-sm transition-colors',
               'text-muted-foreground hover:bg-sunken hover:text-foreground',
-              active && 'bg-sunken text-foreground font-medium',
+              active && 'bg-accent text-accent-foreground font-medium',
             )
             const body = (
               <>
-                <it.icon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                <it.icon className={cn('h-3.5 w-3.5 shrink-0', active ? 'text-primary' : 'opacity-70')} />
                 <span className="truncate flex-1">{it.label}</span>
                 {it.badge != null && (
-                  <span className="text-fg-dim text-2xs font-mono">{it.badge}</span>
+                  <span
+                    className={cn(
+                      'text-2xs font-mono px-1.5 py-0.5 rounded-full leading-none',
+                      active ? 'bg-primary/15 text-primary' : 'bg-sunken text-fg-dim',
+                    )}
+                  >
+                    {it.badge}
+                  </span>
                 )}
               </>
             )
@@ -351,6 +361,26 @@ export function AdminLayout() {
           </div>
 
           <div className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCmdkOpen(true)}
+              className="hidden lg:inline-flex items-center gap-2 h-8 px-2.5 rounded-lg border bg-sunken/80 text-xs text-muted-foreground hover:text-foreground hover:border-strong transition-colors min-w-[200px]"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-75" />
+              <span className="truncate">{t('cmdk.trigger', 'Quick search…')}</span>
+              <kbd className="ml-auto rounded border bg-elev px-1.5 py-0.5 font-mono text-2xs text-fg-dim">
+                ⌘K
+              </kbd>
+            </button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setCmdkOpen(true)}
+              aria-label={t('cmdk.title', 'Command palette')}
+              className="lg:hidden h-8 w-8"
+            >
+              <Search className="h-4 w-4" />
+            </Button>
             <Button
               asChild
               size="xs"
@@ -389,7 +419,7 @@ export function AdminLayout() {
         <NavList />
       </aside>
 
-      <main className="overflow-auto bg-background min-w-0">
+      <main className="overflow-auto bg-background shep-canvas-glow min-w-0">
         <div className="px-4 sm:px-6 py-5 sm:py-6 pb-20 max-w-[1480px] mx-auto">
           {/* Suspense lives at the outlet (not above the layout) so
               switching between lazy routes only blanks the content area,
@@ -401,6 +431,13 @@ export function AdminLayout() {
           </Suspense>
         </div>
       </main>
+
+      <CommandPalette
+        open={cmdkOpen}
+        onOpenChange={setCmdkOpen}
+        servers={serversQuery.data ?? []}
+        plugins={pluginsQuery.data ?? []}
+      />
     </div>
   )
 }

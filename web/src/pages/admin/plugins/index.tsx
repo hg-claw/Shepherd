@@ -152,14 +152,24 @@ function PluginCard({ p, isPending, onEnable, onDisable }: PluginCardProps) {
   })
 
   return (
-    <div className="bg-elev border rounded-lg flex flex-col">
+    <div
+      className={cn(
+        'shep-card rounded-lg flex flex-col transition-colors hover:border-primary/60',
+        p.enabled && 'border-primary/25',
+      )}
+    >
       {/* Clickable top area */}
       <Link
         to={`/admin/plugins/${p.id}`}
         className="flex items-start gap-3 p-[14px_16px] color-inherit hover:no-underline flex-1"
       >
-        <div className="h-9 w-9 rounded-md bg-sunken border grid place-items-center shrink-0">
-          <PluginIcon name={p.meta.icon} />
+        <div
+          className={cn(
+            'h-9 w-9 rounded-lg border grid place-items-center shrink-0 transition-colors',
+            p.enabled ? 'bg-accent/70 border-primary/30 text-primary' : 'bg-sunken border-border',
+          )}
+        >
+          <PluginIcon name={p.meta.icon} className={p.enabled ? 'text-primary' : undefined} />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
+import { Server, CircleCheck, CircleX, AlertTriangle } from 'lucide-react'
 import { useServers, type ServerWithLatest } from '@/api/servers'
 import { useAuditLog } from '@/api/audit'
 import { pct } from '@/lib/bytes'
@@ -109,17 +110,24 @@ export default function Dashboard() {
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <StatCard label={t('admin.summary.total', 'Total')} value={total} />
-        <StatCard label={t('admin.summary.online', 'Online')} value={online} tone="ok" />
+        <StatCard
+          label={t('admin.summary.total', 'Total')}
+          value={total}
+          sub={total > 0 ? `${Math.round((online / total) * 100)}% ${t('wall.online', 'online')}` : undefined}
+          icon={Server}
+        />
+        <StatCard label={t('admin.summary.online', 'Online')} value={online} tone="ok" icon={CircleCheck} />
         <StatCard
           label={t('admin.summary.offline', 'Offline')}
           value={offline}
           tone={offline > 0 ? 'err' : undefined}
+          icon={CircleX}
         />
         <StatCard
           label={t('admin.summary.alerts', 'Alerting')}
           value={alerts}
           tone={alerts > 0 ? 'warn' : undefined}
+          icon={AlertTriangle}
         />
       </div>
 
@@ -148,9 +156,9 @@ export default function Dashboard() {
       </div>
 
       {/* Regions + Recent activity */}
-      <div className="grid gap-3" style={{ gridTemplateColumns: '1.4fr 1fr' }}>
+      <div className="grid grid-cols-1 lg:grid-cols-[1.4fr_1fr] gap-3">
         {/* Regions card */}
-        <div className="bg-elev border rounded-lg overflow-hidden">
+        <div className="shep-card rounded-lg overflow-hidden">
           <div className="px-4 pt-3 pb-2.5 flex items-center gap-2 border-b">
             <span className="text-foreground font-medium text-sm">
               {t('admin.regions', 'Regions')}
@@ -207,7 +215,7 @@ export default function Dashboard() {
         </div>
 
         {/* Recent activity card */}
-        <div className="bg-elev border rounded-lg overflow-hidden">
+        <div className="shep-card rounded-lg overflow-hidden">
           <div className="px-4 pt-3 pb-2.5 flex items-center gap-2 border-b">
             <span className="text-foreground font-medium text-sm">
               {t('admin.recent_activity', 'Recent activity')}

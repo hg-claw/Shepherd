@@ -26,9 +26,18 @@ function applyTheme(mode: 'system' | 'light' | 'dark') {
   const sysDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   document.documentElement.classList.toggle('dark', mode === 'dark' || (mode === 'system' && sysDark))
 }
+function applyAccent(accent: string) {
+  if (!accent || accent === 'cobalt') {
+    document.documentElement.removeAttribute('data-accent')
+  } else {
+    document.documentElement.setAttribute('data-accent', accent)
+  }
+}
 applyTheme(useUI.getState().themeMode)
+applyAccent(useUI.getState().accentColor)
 useUI.subscribe((s, prev) => {
   if (s.themeMode !== prev.themeMode) applyTheme(s.themeMode)
+  if (s.accentColor !== prev.accentColor) applyAccent(s.accentColor)
 })
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (useUI.getState().themeMode === 'system') applyTheme('system')

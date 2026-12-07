@@ -23,11 +23,13 @@ describe('useUI', () => {
     expect(useUI.getState().toasts).toHaveLength(0)
   })
 
-  it('setTheme + setLang update store', () => {
+  it('setTheme + setAccentColor + setLang update store', () => {
     useUI.getState().setTheme('dark')
+    useUI.getState().setAccentColor('emerald')
     useUI.getState().setLang('en')
     const s = useUI.getState()
     expect(s.themeMode).toBe('dark')
+    expect(s.accentColor).toBe('emerald')
     expect(s.lang).toBe('en')
   })
 })

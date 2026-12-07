@@ -19,6 +19,32 @@
     "offline": "离线",
     "no_servers": "暂无公开展示的服务器",
     "ungrouped": "未分组",
+    "nav_home": "首页",
+    "nav_admin": "后台",
+    "latency": "延迟",
+    "loss": "丢包",
+    "heartbeat": "近期健康",
+    "quick_inspect": "快速预览",
+    "open_full_detail": "查看完整遥测详情",
+    "hero": {
+      "nodes": "节点情况",
+      "network": "网络情况",
+      "regions": "个地区",
+      "groups": "个分组"
+    },
+    "sort": {
+      "label": "排序",
+      "default": "默认排序",
+      "mem": "内存 ↓",
+      "disk": "磁盘 ↓",
+      "rx": "下载 ↓",
+      "tx": "上传 ↓",
+      "traffic": "月流量 ↓",
+      "latency": "延迟 ↑",
+      "load": "负载 ↓",
+      "collapse": "收起",
+      "expand": "展开排序"
+    },
     "stat": {
       "total": "节点",
       "nodes": "节点",
@@ -119,7 +145,20 @@
     "label": "主题",
     "light": "浅色",
     "dark": "深色",
-    "system": "跟随系统"
+    "system": "跟随系统",
+    "accent": {
+      "label": "主题配色",
+      "cobalt": "钴蓝",
+      "emerald": "翡翠",
+      "violet": "极光紫",
+      "cyan": "青蓝",
+      "amber": "琥珀"
+    }
+  },
+  "cmdk": {
+    "title": "快捷命令面板",
+    "trigger": "搜索主机、插件、命令…",
+    "placeholder": "输入主机名、IP、插件或页面…"
   },
   "nav": {
     "menu": "菜单",

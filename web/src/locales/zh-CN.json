@@ -63,6 +63,7 @@
   },
   "public_detail": {
     "window": "遥测窗口",
+    "netquality": "网络质量",
     "redaction": "主机名、IP、数据中心等标识信息在公开页面已被脱敏。"
   },
   "metric": {

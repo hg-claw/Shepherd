@@ -90,7 +90,7 @@ export default function NetqualityTargetNewScreen() {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
-              placeholder="1.2.3.4 or example.com"
+              placeholder="1.2.3.4, example.com, or host:port"
             />
           </Field>
           {error ? <ErrLine>{error}</ErrLine> : null}

@@ -4,8 +4,7 @@ import { useRouter } from 'expo-router'
 import { useServers, useServersLatest, type ServerRow } from '@/api/servers'
 import { isOnline, memPct, firstDiskPct, nullStr } from '@/api/metrics'
 import { bps, cmpStr } from '@/lib/format'
-import { useWallLiveStore } from '@/api/wallLive'
-import { LiveNet } from '@/components/LiveNet'
+import { useWallLiveStore, useLiveNet } from '@/api/wallLive'
 import {
   Header, Kpi, Card, MetricBar, Pill, OnlineDot, Cc, Icon, IconButton, Empty, Input, Segmented, statusOf,
 } from '@/components/ds'
@@ -28,42 +27,54 @@ const matchesStatus = (r: ServerRow, f: StatusFilter): boolean =>
 function TrafficCard({ onlineRows }: { onlineRows: ServerRow[] }) {
   const t = useTheme()
   const live = useWallLiveStore((s) => s.live)
+  const connected = useWallLiveStore((s) => s.connected)
   const rx = onlineRows.reduce((a, r) => a + (live[r.id]?.rx_bps ?? r.latest?.net_rx_bps ?? 0), 0)
   const tx = onlineRows.reduce((a, r) => a + (live[r.id]?.tx_bps ?? r.latest?.net_tx_bps ?? 0), 0)
   return (
     <Card>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 13, paddingHorizontal: 14 }}>
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Icon name="arrow-down" size={15} color={t.primary} />
-          <Text style={{ fontFamily: t.mono(500), fontSize: 14, color: t.text }}>{bps(rx)}</Text>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <Icon name="arrow-down" size={15} color={t.metricRx} />
+          <Text numberOfLines={1} style={{ fontFamily: t.mono(500), fontSize: 14, color: t.metricRx }}>{bps(rx)}</Text>
           <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim }}>in</Text>
         </View>
-        <View style={{ width: 1, alignSelf: 'stretch', marginHorizontal: 14, marginVertical: -2, backgroundColor: t.border }} />
-        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-          <Icon name="arrow-up" size={15} color={t.muted} />
-          <Text style={{ fontFamily: t.mono(500), fontSize: 14, color: t.text }}>{bps(tx)}</Text>
+        <View style={{ width: 1, alignSelf: 'stretch', marginHorizontal: 12, marginVertical: -2, backgroundColor: t.border }} />
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 7 }}>
+          <Icon name="arrow-up" size={15} color={t.metricTx} />
+          <Text numberOfLines={1} style={{ fontFamily: t.mono(500), fontSize: 14, color: t.metricTx }}>{bps(tx)}</Text>
           <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim }}>out</Text>
+          {connected ? (
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t.ok, marginLeft: 2 }} />
+          ) : null}
         </View>
       </View>
     </Card>
   )
 }
 
-// Memoized list row: re-renders only when its row reference changes (query
-// refresh), not when the list re-renders. Live ↓/↑ traffic stays inside the
-// LiveNet render-prop cell, so WS frames never touch the SectionList.
+// Memoized list row: subscribes per-server to live WS metrics so CPU / MEM /
+// Disk / Load / TCP / ↓↑ all update at ~1s cadence without touching siblings.
 const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpen: (id: number) => void }) {
   const t = useTheme()
+  const live = useLiveNet(row.id)
   const online = isOnline(row)
   const l = row.latest
   const alias = aliasOf(row)
   const cc = nullStr(row.country_code)
   const os = nullStr(row.agent_os)
+  const arch = nullStr(row.agent_arch)
+  const cpuVal = live?.cpu_pct ?? l?.cpu_pct ?? null
+  const memVal = live?.mem_pct ?? memPct(l)
+  const diskVal = live?.disks_pct?.[0] ?? firstDiskPct(l?.disks_json)
+  const load1 = live?.load_1 ?? l?.load_1
+  const tcpConn = live?.tcp_conn ?? l?.tcp_conn
+  const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
+  const tx = live?.tx_bps ?? l?.net_tx_bps ?? 0
   const st = statusOf({
     online,
-    cpu: l?.cpu_pct ?? 0,
-    mem: memPct(l) ?? 0,
-    disk: firstDiskPct(l?.disks_json) ?? 0,
+    cpu: cpuVal ?? 0,
+    mem: memVal ?? 0,
+    disk: diskVal ?? 0,
   })
   return (
     <Pressable
@@ -82,29 +93,25 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
       </View>
       {online ? (
         <>
-          {os || l?.load_1 != null ? (
+          {os || arch || load1 != null ? (
             <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim, marginTop: 6 }}>
-              {[os, l?.load_1 != null ? `load ${l.load_1.toFixed(2)}` : null].filter(Boolean).join(' · ')}
+              {[os, arch, load1 != null ? `load ${load1.toFixed(2)}` : null].filter(Boolean).join(' · ')}
             </Text>
           ) : null}
           <View style={{ marginTop: 11, gap: 7 }}>
-            <MetricBar label="CPU" value={l?.cpu_pct ?? null} />
-            <MetricBar label="MEM" value={memPct(l)} />
-            <MetricBar label="DSK" value={firstDiskPct(l?.disks_json)} />
+            <MetricBar label="CPU" value={cpuVal} channel="cpu" />
+            <MetricBar label="MEM" value={memVal} channel="mem" />
+            <MetricBar label="DSK" value={diskVal} channel="disk" />
           </View>
-          <LiveNet id={row.id} fallbackRx={l?.net_rx_bps ?? 0} fallbackTx={l?.net_tx_bps ?? 0}>
-            {(rx, tx) => (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 9 }}>
-                <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.muted }}>↓ {bps(rx)}</Text>
-                <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.muted }}>↑ {bps(tx)}</Text>
-                {l?.tcp_conn != null ? (
-                  <Text style={{ marginLeft: 'auto', fontFamily: t.mono(), fontSize: 11, color: t.fgDim }}>
-                    {String(l.tcp_conn)} conns
-                  </Text>
-                ) : null}
-              </View>
-            )}
-          </LiveNet>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10, paddingTop: 9, borderTopWidth: 1, borderTopColor: t.border }}>
+            <Text style={{ fontFamily: t.mono(500), fontSize: 11.5, color: t.metricRx }}>↓ {bps(rx)}</Text>
+            <Text style={{ fontFamily: t.mono(500), fontSize: 11.5, color: t.metricTx }}>↑ {bps(tx)}</Text>
+            {tcpConn != null ? (
+              <Text style={{ marginLeft: 'auto', fontFamily: t.mono(), fontSize: 11, color: t.fgDim }}>
+                {String(tcpConn)} conns
+              </Text>
+            ) : null}
+          </View>
         </>
       ) : (
         <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim, marginTop: 8 }}>agent offline</Text>

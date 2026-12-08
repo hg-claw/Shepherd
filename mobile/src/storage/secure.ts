@@ -30,6 +30,7 @@ export async function loadLockEnabled(): Promise<boolean> {
 }
 
 const THEME_KEY = 'shepherd_theme'
+const ACCENT_KEY = 'shepherd_accent'
 
 export async function saveThemeMode(mode: 'light' | 'dark'): Promise<void> {
   await AsyncStorage.setItem(THEME_KEY, mode)
@@ -37,4 +38,14 @@ export async function saveThemeMode(mode: 'light' | 'dark'): Promise<void> {
 export async function loadThemeMode(): Promise<'light' | 'dark' | null> {
   const v = await AsyncStorage.getItem(THEME_KEY)
   return v === 'light' || v === 'dark' ? v : null
+}
+
+const VALID_ACCENTS = new Set(['cobalt', 'emerald', 'violet', 'cyan', 'amber'])
+
+export async function saveThemeAccent(accent: string): Promise<void> {
+  await AsyncStorage.setItem(ACCENT_KEY, accent)
+}
+export async function loadThemeAccent(): Promise<'cobalt' | 'emerald' | 'violet' | 'cyan' | 'amber' | null> {
+  const v = await AsyncStorage.getItem(ACCENT_KEY)
+  return v && VALID_ACCENTS.has(v) ? (v as 'cobalt' | 'emerald' | 'violet' | 'cyan' | 'amber') : null
 }

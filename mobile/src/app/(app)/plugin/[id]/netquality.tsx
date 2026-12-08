@@ -5,8 +5,8 @@ import {
   useNetqualityLatest, type NetqualityISP, type NetqualityLatestRow,
 } from '@/api/plugins'
 import {
-  useNetqualityHostConfigs, useNetqualityTargets,
-  putNetqualityHost, patchNetqualityTarget, deleteNetqualityTarget,
+  useNetqualityHostConfigs, useNetqualityTargets, useNetqualitySyncStatus,
+  putNetqualityHost, patchNetqualityTarget, deleteNetqualityTarget, syncNetqualityTargets,
   type NetqualityHostConfig, type NetqualityTarget,
 } from '@/api/netquality'
 import { useServers, type ServerRow } from '@/api/servers'
@@ -14,7 +14,7 @@ import { nullStr } from '@/api/metrics'
 import { cmpStr, relTime } from '@/lib/format'
 import { useTheme } from '@/theme'
 import { Screen } from '@/components/Screen'
-import { NavBar, Card, CardHead, Pill, Switch, Segmented, Button, Empty, type PillKind } from '@/components/ds'
+import { NavBar, Card, CardHead, Pill, Switch, Segmented, Button, Empty, Input, type PillKind } from '@/components/ds'
 
 // ── ISP grouping (matches web's TargetsTab / ResultsTab order + Chinese labels) ─
 const ISP_ORDER: NetqualityISP[] = ['telecom', 'unicom', 'mobile', 'overseas']
@@ -262,6 +262,11 @@ function HostsSection() {
 
 // ── Targets section ────────────────────────────────────────────────────────────
 
+type TargetFilter = 'all' | 'enabled' | 'province' | 'city' | 'custom'
+
+const isCityTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && tg.region.includes('·')
+const isProvinceTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && !tg.region.includes('·')
+
 function TargetRow({ target, onToggle, onDelete, busy }: {
   target: NetqualityTarget
   onToggle: (next: boolean) => void
@@ -269,6 +274,9 @@ function TargetRow({ target, onToggle, onDelete, busy }: {
   busy: boolean
 }) {
   const t = useTheme()
+  const sourceLabel = target.source === 'custom'
+    ? 'custom'
+    : isCityTarget(target) ? 'zstatic · city' : 'zstatic'
   return (
     <View style={{
       flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -279,7 +287,7 @@ function TargetRow({ target, onToggle, onDelete, busy }: {
           <Text numberOfLines={1} style={{ flexShrink: 1, fontFamily: t.font(500), fontSize: t.fs.sm, color: t.text }}>
             {target.label}
           </Text>
-          <Pill kind={target.source === 'custom' ? 'ok' : 'neutral'}>{target.source}</Pill>
+          <Pill kind={target.source === 'custom' ? 'ok' : 'neutral'}>{sourceLabel}</Pill>
         </View>
         <Text numberOfLines={1} style={{ fontFamily: t.mono(), fontSize: t.fs.xs, color: t.muted, marginTop: 2 }}>
           {target.region}{target.region ? ' · ' : ''}{target.host}
@@ -300,24 +308,65 @@ function TargetsSection() {
   const router = useRouter()
   const { id } = useLocalSearchParams<{ id: string }>()
   const targetsQ = useNetqualityTargets()
+  const syncStatusQ = useNetqualitySyncStatus()
   const [busy, setBusy] = useState<number | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [filter, setFilter] = useState<TargetFilter>('all')
+  const [search, setSearch] = useState('')
+
+  const allTargets = useMemo(() => targetsQ.data ?? [], [targetsQ.data])
+
+  const counts = useMemo(() => {
+    let enabled = 0
+    let province = 0
+    let city = 0
+    let custom = 0
+    for (const r of allTargets) {
+      if (r.enabled) enabled++
+      if (r.source === 'custom') custom++
+      else if (isCityTarget(r)) city++
+      else province++
+    }
+    return { all: allTargets.length, enabled, province, city, custom }
+  }, [allTargets])
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return allTargets.filter((r) => {
+      if (filter === 'enabled' && !r.enabled) return false
+      if (filter === 'province' && !isProvinceTarget(r)) return false
+      if (filter === 'city' && !isCityTarget(r)) return false
+      if (filter === 'custom' && r.source !== 'custom') return false
+      if (q) {
+        return (
+          r.region.toLowerCase().includes(q) ||
+          r.label.toLowerCase().includes(q) ||
+          r.host.toLowerCase().includes(q)
+        )
+      }
+      return true
+    })
+  }, [allTargets, filter, search])
 
   const grouped = useMemo(() => {
     const m = new Map<NetqualityISP, NetqualityTarget[]>()
-    for (const r of targetsQ.data ?? []) {
+    for (const r of filtered) {
       const arr = m.get(r.isp) ?? []
       arr.push(r)
       m.set(r.isp, arr)
     }
-    // builtins first, then by label (cmpStr — Hermes has no localeCompare).
+    // province builtins first, then city builtins, then custom (cmpStr — Hermes has no localeCompare).
     for (const arr of m.values()) {
       arr.sort((a, b) => {
         if (a.source !== b.source) return a.source === 'builtin' ? -1 : 1
+        const ac = isCityTarget(a) ? 1 : 0
+        const bc = isCityTarget(b) ? 1 : 0
+        if (ac !== bc) return ac - bc
         return cmpStr(a.label, b.label)
       })
     }
     return m
-  }, [targetsQ.data])
+  }, [filtered])
 
   const run = async (tid: number, fn: () => Promise<unknown>) => {
     if (busy != null) return
@@ -325,6 +374,21 @@ function TargetsSection() {
     try { await fn(); await targetsQ.refetch() }
     catch (e) { Alert.alert('Update failed', e instanceof Error ? e.message : 'request failed') }
     finally { setBusy(null) }
+  }
+
+  const handleSync = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const res = await syncNetqualityTargets()
+      await Promise.all([targetsQ.refetch(), syncStatusQ.refetch()])
+      Alert.alert('Synced', `${res.total_count} nodes (+${res.added} / ~${res.updated} / -${res.retired})`)
+    } catch (e) {
+      Alert.alert('Sync failed', e instanceof Error ? e.message : 'request failed')
+      void syncStatusQ.refetch()
+    } finally {
+      setSyncing(false)
+    }
   }
 
   const confirmDelete = (target: NetqualityTarget) => {
@@ -345,12 +409,48 @@ function TargetsSection() {
     return <ErrorRetry onRetry={() => { void targetsQ.refetch() }}>Failed to load targets.</ErrorRetry>
   }
 
+  const st = syncStatusQ.data
+  const intervalHours = st ? Math.max(1, Math.round(st.interval_seconds / 3600)) : 6
+
   return (
     <ScrollView
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 16 }}
-      refreshControl={<RefreshControl refreshing={targetsQ.isRefetching} onRefresh={targetsQ.refetch} tintColor={t.primary} />}
+      contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 14 }}
+      refreshControl={
+        <RefreshControl
+          refreshing={targetsQ.isRefetching}
+          onRefresh={() => { void targetsQ.refetch(); void syncStatusQ.refetch() }}
+          tintColor={t.primary}
+        />
+      }
     >
+      <Card style={{ padding: 12, gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ fontFamily: t.font(500), fontSize: t.fs.sm, color: t.text }}>
+              zstaticcdn.com
+            </Text>
+            <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.muted, marginTop: 2 }}>
+              {`auto every ${intervalHours}h${st?.last_sync_at ? ` · synced ${relTime(st.last_sync_at)}` : ''}`}
+            </Text>
+          </View>
+          <Button
+            testID="target-sync"
+            variant="outline"
+            icon="refresh-cw"
+            disabled={syncing || st?.syncing}
+            onPress={() => { void handleSync() }}
+          >
+            {syncing ? 'Syncing…' : 'Sync now'}
+          </Button>
+        </View>
+        {st?.last_error ? (
+          <Text numberOfLines={2} style={{ fontFamily: t.mono(), fontSize: 11.5, color: t.err }}>
+            {st.last_error}
+          </Text>
+        ) : null}
+      </Card>
+
       <Button
         testID="target-add"
         variant="outline"
@@ -360,6 +460,38 @@ function TargetsSection() {
       >
         Add custom target
       </Button>
+
+      {allTargets.length > 0 ? (
+        <View style={{ gap: 10 }}>
+          <Input
+            testID="target-search"
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search region, label, or host"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={{ height: 36, fontSize: t.fs.sm }}
+          />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -16 }} contentContainerStyle={{ paddingHorizontal: 16 }}>
+            <Segmented<TargetFilter>
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: `All ${counts.all}` },
+                { value: 'enabled', label: `Enabled ${counts.enabled}` },
+                { value: 'province', label: `Province ${counts.province}` },
+                { value: 'city', label: `City ${counts.city}` },
+                { value: 'custom', label: `Custom ${counts.custom}` },
+              ]}
+            />
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {allTargets.length > 0 && filtered.length === 0 ? (
+        <Empty>No matching targets.</Empty>
+      ) : null}
+
       {ISP_ORDER.map((isp) => {
         const rows = grouped.get(isp) ?? []
         if (rows.length === 0) return null

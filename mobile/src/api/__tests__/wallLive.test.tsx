@@ -31,8 +31,12 @@ test('connection opens the public ws and writes frames', () => {
   expect(FakeWS.last?.url).toBe('wss://h/api/public/net-live/ws')
   FakeWS.last?.onopen?.()
   expect(useWallLiveStore.getState().connected).toBe(true)
-  FakeWS.last?.onmessage?.({ data: JSON.stringify({ server_id: 3, rx_bps: 5, tx_bps: 6 }) })
-  expect(useWallLiveStore.getState().live[3]).toEqual({ rx_bps: 5, tx_bps: 6 })
+  FakeWS.last?.onmessage?.({
+    data: JSON.stringify({ server_id: 3, rx_bps: 5, tx_bps: 6, cpu_pct: 42.5, mem_pct: 61, load_1: 0.75, tcp_conn: 18 }),
+  })
+  expect(useWallLiveStore.getState().live[3]).toEqual({
+    rx_bps: 5, tx_bps: 6, cpu_pct: 42.5, mem_pct: 61, load_1: 0.75, tcp_conn: 18,
+  })
 })
 
 test('reconnects after the socket drops', () => {

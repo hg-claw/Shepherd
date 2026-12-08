@@ -24,10 +24,11 @@ jest.mock('@/store/auth', () => ({
 }))
 
 const mockToggle = jest.fn().mockResolvedValue(undefined)
+const mockSetAccent = jest.fn().mockResolvedValue(undefined)
 jest.mock('@/theme', () => {
   const actual = jest.requireActual('@/theme')
-  const useThemeMode = (sel: (s: { mode: string }) => unknown) => sel({ mode: 'dark' })
-  useThemeMode.getState = () => ({ toggle: mockToggle })
+  const useThemeMode = (sel: (s: { mode: string; accent: string }) => unknown) => sel({ mode: 'dark', accent: 'cobalt' })
+  useThemeMode.getState = () => ({ toggle: mockToggle, setAccent: mockSetAccent })
   return { ...actual, useThemeMode }
 })
 
@@ -49,6 +50,12 @@ test('toggling dark mode calls the theme store toggle', () => {
   const { getByTestId } = render(<Settings />)
   fireEvent.press(getByTestId('darkmode-toggle'))
   expect(mockToggle).toHaveBeenCalled()
+})
+
+test('selecting an accent swatch updates the theme accent', () => {
+  const { getByTestId } = render(<Settings />)
+  fireEvent.press(getByTestId('accent-violet'))
+  expect(mockSetAccent).toHaveBeenCalledWith('violet')
 })
 
 test('audit log row navigates to the audit screen', () => {

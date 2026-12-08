@@ -19,11 +19,15 @@ test('makeTheme exposes the legacy + design tokens and differs by mode', () => {
   expect(dark.mono()).toBe('GeistMono_400Regular')
 })
 
-test('theme-mode store toggles and persists', async () => {
-  useThemeMode.setState({ mode: 'dark', hydrated: false })
+test('theme-mode store toggles and persists mode and accent', async () => {
+  useThemeMode.setState({ mode: 'dark', accent: 'cobalt', hydrated: false })
   await useThemeMode.getState().toggle()
+  await useThemeMode.getState().setAccent('emerald')
   expect(useThemeMode.getState().mode).toBe('light')
+  expect(useThemeMode.getState().accent).toBe('emerald')
   await useThemeMode.getState().hydrate()
   expect(useThemeMode.getState().hydrated).toBe(true)
   expect(useThemeMode.getState().mode).toBe('light') // persisted
+  expect(useThemeMode.getState().accent).toBe('emerald') // persisted
+  expect(makeTheme('dark', 'emerald').primary).not.toBe(makeTheme('dark', 'cobalt').primary)
 })

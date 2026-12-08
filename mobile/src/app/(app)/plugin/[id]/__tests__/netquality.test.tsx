@@ -20,15 +20,21 @@ jest.mock('@/api/servers', () => ({ useServers: () => mockServers() }))
 
 const mockHostCfgs = jest.fn<Q, []>()
 const mockTargets = jest.fn<Q, []>()
+const mockSyncStatus = jest.fn<Q, []>()
 const mockPutHost = jest.fn().mockResolvedValue({ ok: true })
 const mockPatchTarget = jest.fn().mockResolvedValue({ ok: true })
 const mockDeleteTarget = jest.fn().mockResolvedValue({ ok: true })
+const mockSyncTargets = jest.fn().mockResolvedValue({
+  added: 2, updated: 0, retired: 1, province_count: 6, city_count: 2, total_count: 8, synced_at: '2026-12-07T00:00:00Z',
+})
 jest.mock('@/api/netquality', () => ({
   useNetqualityHostConfigs: () => mockHostCfgs(),
   useNetqualityTargets: () => mockTargets(),
+  useNetqualitySyncStatus: () => mockSyncStatus(),
   putNetqualityHost: (...a: unknown[]) => mockPutHost(...a),
   patchNetqualityTarget: (...a: unknown[]) => mockPatchTarget(...a),
   deleteNetqualityTarget: (...a: unknown[]) => mockDeleteTarget(...a),
+  syncNetqualityTargets: (...a: unknown[]) => mockSyncTargets(...a),
 }))
 
 const mockLatest = jest.fn<Q, [number | null]>()
@@ -62,6 +68,14 @@ beforeEach(() => {
   mockServers.mockReturnValue(ok(SERVERS))
   mockHostCfgs.mockReturnValue(ok(HOST_CFGS))
   mockTargets.mockReturnValue(ok(TARGETS))
+  mockSyncStatus.mockReturnValue(ok({
+    source_url: 'https://www.zstaticcdn.com/api/v1/DescribeAllNodes',
+    interval_seconds: 21600,
+    syncing: false,
+    province_count: 93,
+    city_count: 231,
+    total_count: 324,
+  }))
   mockLatest.mockReturnValue(ok(LATEST))
   jest.spyOn(Alert, 'alert').mockImplementation(() => {})
 })
@@ -199,6 +213,14 @@ test('Targets: add routes to the create form sub-route', () => {
   gotoTargets(getAllByText)
   fireEvent.press(getByTestId('target-add'))
   expect(mockPush).toHaveBeenCalledWith('/(app)/plugin/netquality/nq-target-new')
+})
+
+test('Targets: Sync now calls syncNetqualityTargets and reports result', async () => {
+  const { getAllByText, getByTestId } = render(<NetqualityScreen />)
+  gotoTargets(getAllByText)
+  fireEvent.press(getByTestId('target-sync'))
+  await waitFor(() => expect(mockSyncTargets).toHaveBeenCalled())
+  expect(Alert.alert).toHaveBeenCalledWith('Synced', expect.stringContaining('8 nodes'))
 })
 
 // ── Results section ────────────────────────────────────────────────────────────

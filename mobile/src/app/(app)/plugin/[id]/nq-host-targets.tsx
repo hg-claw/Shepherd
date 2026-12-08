@@ -8,7 +8,7 @@ import {
 import { cmpStr } from '@/lib/format'
 import { useTheme } from '@/theme'
 import { Screen } from '@/components/Screen'
-import { NavBar, Card, CardHead, Switch, Button, Empty, ErrLine } from '@/components/ds'
+import { NavBar, Card, CardHead, Switch, Button, Empty, ErrLine, Input } from '@/components/ds'
 
 const ISP_ORDER: NetqualityISP[] = ['telecom', 'unicom', 'mobile', 'overseas']
 const ISP_LABEL: Record<NetqualityISP, string> = {
@@ -33,6 +33,7 @@ function TargetPicker({ serverID }: { serverID: number }) {
   // never via an effect.
   const [seededFor, setSeededFor] = useState<readonly NetqualityHostTarget[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
+  const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,15 +46,24 @@ function TargetPicker({ serverID }: { serverID: number }) {
   }
 
   const grouped = useMemo(() => {
+    const term = search.trim().toLowerCase()
     const m = new Map<NetqualityISP, NetqualityHostTarget[]>()
     for (const r of q.data ?? []) {
+      if (
+        term &&
+        !r.region.toLowerCase().includes(term) &&
+        !r.label.toLowerCase().includes(term) &&
+        !r.host.toLowerCase().includes(term)
+      ) {
+        continue
+      }
       const arr = m.get(r.isp) ?? []
       arr.push(r)
       m.set(r.isp, arr)
     }
     for (const arr of m.values()) arr.sort((a, b) => cmpStr(a.label, b.label))
     return m
-  }, [q.data])
+  }, [q.data, search])
 
   const toggle = (id: number) => {
     setSelected((prev) => {
@@ -94,9 +104,18 @@ function TargetPicker({ serverID }: { serverID: number }) {
     <View style={{ flex: 1 }}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 16 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}
         refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={q.refetch} tintColor={t.primary} />}
       >
+        <Input
+          testID="picker-search"
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search region, label, or host"
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={{ height: 36, fontSize: t.fs.sm }}
+        />
         {ISP_ORDER.map((isp) => {
           const rows = grouped.get(isp) ?? []
           if (rows.length === 0) return null

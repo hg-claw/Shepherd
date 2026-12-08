@@ -4,12 +4,33 @@ import { create } from 'zustand'
 import { useAuth } from '@/store/auth'
 import { wsURL } from '@/lib/wsurl'
 
-export type LiveVal = { rx_bps: number; tx_bps: number }
+export type LiveTelemetryExtra = {
+  ts?: string
+  cpu_pct?: number
+  mem_pct?: number
+  disks_pct?: number[]
+  load_1?: number
+  tcp_conn?: number
+}
+
+export type LiveVal = { rx_bps: number; tx_bps: number } & LiveTelemetryExtra
+
+type WallLiveFrame = {
+  server_id: number
+  rx_bps: number
+  tx_bps: number
+  ts?: string
+  cpu_pct?: number
+  mem_pct?: number
+  disks_pct?: number[]
+  load_1?: number
+  tcp_conn?: number
+}
 
 type WallLiveState = {
   live: Record<number, LiveVal>
   connected: boolean
-  setFrame: (id: number, rx: number, tx: number) => void
+  setFrame: (id: number, rx: number, tx: number, extra?: LiveTelemetryExtra) => void
   setConnected: (b: boolean) => void
 }
 
@@ -18,7 +39,17 @@ type WallLiveState = {
 export const useWallLiveStore = create<WallLiveState>((set) => ({
   live: {},
   connected: false,
-  setFrame: (id, rx, tx) => set((s) => ({ live: { ...s.live, [id]: { rx_bps: rx, tx_bps: tx } } })),
+  setFrame: (id, rx, tx, extra) =>
+    set((s) => {
+      const next: LiveVal = { rx_bps: rx, tx_bps: tx }
+      if (extra?.ts !== undefined) next.ts = extra.ts
+      if (extra?.cpu_pct !== undefined) next.cpu_pct = extra.cpu_pct
+      if (extra?.mem_pct !== undefined) next.mem_pct = extra.mem_pct
+      if (extra?.disks_pct !== undefined) next.disks_pct = extra.disks_pct
+      if (extra?.load_1 !== undefined) next.load_1 = extra.load_1
+      if (extra?.tcp_conn !== undefined) next.tcp_conn = extra.tcp_conn
+      return { live: { ...s.live, [id]: next } }
+    }),
   setConnected: (connected) => set({ connected }),
 }))
 
@@ -43,8 +74,15 @@ export function useWallLiveConnection(): void {
       ws.onopen = () => { backoff = 1000; setConnected(true) }
       ws.onmessage = (ev: { data: string }) => {
         try {
-          const f = JSON.parse(ev.data) as { server_id: number; rx_bps: number; tx_bps: number }
-          setFrame(f.server_id, f.rx_bps, f.tx_bps)
+          const f = JSON.parse(ev.data) as WallLiveFrame
+          setFrame(f.server_id, f.rx_bps, f.tx_bps, {
+            ts: f.ts,
+            cpu_pct: f.cpu_pct,
+            mem_pct: f.mem_pct,
+            disks_pct: f.disks_pct,
+            load_1: f.load_1,
+            tcp_conn: f.tcp_conn,
+          })
         } catch {
           /* ignore malformed frame */
         }
@@ -77,7 +115,7 @@ export function useWallLiveConnection(): void {
   }, [baseURL])
 }
 
-// Subscribes to one server's latest {rx,tx}; re-renders only when THAT id changes.
+// Subscribes to one server's latest live metrics; re-renders only when THAT id changes.
 export function useLiveNet(id: number): LiveVal | undefined {
   return useWallLiveStore((s) => s.live[id])
 }

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ScrollView, View, Text, Alert } from 'react-native'
+import { ScrollView, View, Text, Alert, Pressable } from 'react-native'
 import { Stack, useRouter, type Href } from 'expo-router'
 import { useLock } from '@/store/lock'
 import { useAuth } from '@/store/auth'
 import { hasHardware, isEnrolled } from '@/lib/biometrics'
-import { useTheme, useThemeMode } from '@/theme'
+import { useTheme, useThemeMode, ACCENTS, ACCENT_TOKENS, hslOf, type Accent } from '@/theme'
 import { Header, List, ListRow, Switch, Icon } from '@/components/ds'
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
@@ -47,6 +47,7 @@ export default function Settings() {
   const admin = useAuth((s) => s.admin)
   const baseURL = useAuth((s) => s.baseURL)
   const mode = useThemeMode((s) => s.mode)
+  const accent = useThemeMode((s) => s.accent)
   const [supported, setSupported] = useState(false)
 
   useEffect(() => {
@@ -76,6 +77,36 @@ export default function Settings() {
               onChange={() => { void useThemeMode.getState().toggle() }}
               testID="darkmode-toggle"
             />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 10, paddingHorizontal: 14 }}>
+              <View style={{ width: 30, height: 30, borderRadius: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: t.sunken }}>
+                <Icon name="palette" size={16} color={t.muted} />
+              </View>
+              <Text style={{ flex: 1, fontSize: t.fs.md, color: t.text }}>Accent color</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {ACCENTS.map((name: Accent) => {
+                  const swatch = hslOf(ACCENT_TOKENS[name][t.mode].primary)
+                  const active = (accent ?? 'cobalt') === name
+                  return (
+                    <Pressable
+                      key={name}
+                      testID={`accent-${name}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Accent ${name}`}
+                      accessibilityState={{ selected: active }}
+                      onPress={() => { void useThemeMode.getState().setAccent?.(name) }}
+                      style={{
+                        width: 24, height: 24, borderRadius: 12,
+                        alignItems: 'center', justifyContent: 'center',
+                        borderWidth: active ? 2 : 1,
+                        borderColor: active ? t.text : t.border,
+                      }}
+                    >
+                      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: swatch }} />
+                    </Pressable>
+                  )
+                })}
+              </View>
+            </View>
           </List>
         </View>
 
@@ -136,7 +167,7 @@ export default function Settings() {
         </View>
 
         <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.fgDim, textAlign: 'center' }}>
-          Shepherd mobile · v1.0.0
+          Shepherd mobile · v1.1.0
         </Text>
       </ScrollView>
     </View>

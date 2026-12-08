@@ -63,6 +63,46 @@ export function deleteNetqualityTarget(id: number): Promise<{ ok: true }> {
   return authedFetch<{ ok: true }>(`${ROOT}/targets/${id}`, { method: 'DELETE' })
 }
 
+export type NetqualitySyncResult = {
+  added: number
+  updated: number
+  retired: number
+  province_count: number
+  city_count: number
+  total_count: number
+  upstream_updated_at?: string
+  synced_at: string
+}
+
+export type NetqualitySyncStatus = {
+  source_url: string
+  interval_seconds: number
+  syncing: boolean
+  last_sync_at?: string
+  upstream_updated_at?: string
+  province_count: number
+  city_count: number
+  total_count: number
+  last_error?: string
+}
+
+export function getNetqualitySyncStatus(): Promise<NetqualitySyncStatus> {
+  return authedFetch<NetqualitySyncStatus>(`${ROOT}/targets/sync-status`)
+}
+
+export function useNetqualitySyncStatus(enabled: boolean = true): UseQueryResult<NetqualitySyncStatus> {
+  return useQuery({
+    queryKey: ['netquality-sync-status'],
+    queryFn: getNetqualitySyncStatus,
+    enabled,
+    refetchInterval: 30000,
+  })
+}
+
+export function syncNetqualityTargets(): Promise<NetqualitySyncResult> {
+  return authedFetch<NetqualitySyncResult>(`${ROOT}/targets/sync`, { method: 'POST', body: {} })
+}
+
 // ── per-server probe config (netquality_hosts) ────────────────────────────────
 
 // hostRow in routes.go. last_error/updated_at are Go pointers + omitempty:

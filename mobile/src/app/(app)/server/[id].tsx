@@ -6,7 +6,7 @@ import { useServersLatest, useHostTraffic, updateAgent, repairServer, deleteServ
 import { APIError } from '@/api/client'
 import { isOnline, memPct, firstDiskPct, nullStr, useTelemetrySeries, type TelemetryRange } from '@/api/metrics'
 import { bps, bytes, pct, relTime } from '@/lib/format'
-import { LiveNet } from '@/components/LiveNet'
+import { useLiveNet } from '@/api/wallLive'
 import {
   NavBar, IconButton, Pill, Card, CardHead, Button, ListRow, Cc, Empty, Kpi, statusOf, barKind,
   Segmented, AreaChart,
@@ -85,10 +85,10 @@ function History({ id }: { id: number }) {
           <ActivityIndicator color={t.primary} style={{ marginVertical: 40 }} />
         ) : (
           <>
-            <ChartBlock label="CPU %" values={pts.map((p) => p.cpu_pct ?? null)} format={fmtPct} />
-            <ChartBlock label="MEM %" values={pts.map((p) => memPct(p))} color={t.ok} format={fmtPct} />
-            <ChartBlock label="NET ↓ RX" values={pts.map((p) => p.net_rx_bps ?? null)} format={bps} />
-            <ChartBlock label="NET ↑ TX" values={pts.map((p) => p.net_tx_bps ?? null)} color={t.warn} format={bps} />
+            <ChartBlock label="CPU %" values={pts.map((p) => p.cpu_pct ?? null)} color={t.metricCpu} format={fmtPct} />
+            <ChartBlock label="MEM %" values={pts.map((p) => memPct(p))} color={t.metricMem} format={fmtPct} />
+            <ChartBlock label="NET ↓ RX" values={pts.map((p) => p.net_rx_bps ?? null)} color={t.metricRx} format={bps} />
+            <ChartBlock label="NET ↑ TX" values={pts.map((p) => p.net_tx_bps ?? null)} color={t.metricTx} format={bps} />
           </>
         )}
       </View>
@@ -300,8 +300,10 @@ export default function ServerDetail() {
   const t = useTheme()
   const router = useRouter()
   const { id } = useLocalSearchParams<{ id: string }>()
+  const serverID = Number(id)
+  const live = useLiveNet(serverID)
   const latest = useServersLatest()
-  const row = latest.data?.find((s) => s.id === Number(id))
+  const row = latest.data?.find((s) => s.id === serverID)
 
   if (!row && latest.isLoading) {
     return (
@@ -326,16 +328,23 @@ export default function ServerDetail() {
   const group = nullStr(row.public_group)
   const cc = nullStr(row.country_code)
   const kernel = nullStr(row.agent_kernel)
+  const cpuVal = live?.cpu_pct ?? l?.cpu_pct ?? null
+  const memVal = live?.mem_pct ?? memPct(l)
+  const diskVal = live?.disks_pct?.[0] ?? firstDiskPct(l?.disks_json)
+  const load1 = live?.load_1 ?? l?.load_1
+  const tcpConn = live?.tcp_conn ?? l?.tcp_conn
+  const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
+  const tx = live?.tx_bps ?? l?.net_tx_bps ?? 0
   const st = statusOf({
     online,
-    cpu: l?.cpu_pct ?? 0,
-    mem: memPct(l) ?? 0,
-    disk: firstDiskPct(l?.disks_json) ?? 0,
+    cpu: cpuVal ?? 0,
+    mem: memVal ?? 0,
+    disk: diskVal ?? 0,
   })
-  const lastSeen = typeof row.agent_last_seen === 'object' && row.agent_last_seen?.Valid
+  const lastSeen = live?.ts ?? (typeof row.agent_last_seen === 'object' && row.agent_last_seen?.Valid
     ? row.agent_last_seen.Time
-    : null
-  const load = l?.load_1 != null ? l.load_1.toFixed(2) : EM_DASH
+    : null)
+  const load = load1 != null ? load1.toFixed(2) : EM_DASH
 
   const openConsole = () => router.push(`/(app)/console/${row.id}`)
 
@@ -364,24 +373,40 @@ export default function ServerDetail() {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           <View style={{ flexGrow: 1, flexBasis: '46%' }}>
-            <Kpi label="CPU" value={online ? pct(l?.cpu_pct ?? null) : EM_DASH} tone={barKind(l?.cpu_pct) || undefined} />
+            <Kpi
+              label="CPU"
+              value={online ? pct(cpuVal) : EM_DASH}
+              tone={barKind(cpuVal) || undefined}
+              channel="cpu"
+              progress={online ? cpuVal : null}
+            />
           </View>
           <View style={{ flexGrow: 1, flexBasis: '46%' }}>
-            <Kpi label="Memory" value={online ? pct(memPct(l)) : EM_DASH} tone={barKind(memPct(l)) || undefined} />
+            <Kpi
+              label="Memory"
+              value={online ? pct(memVal) : EM_DASH}
+              tone={barKind(memVal) || undefined}
+              channel="mem"
+              progress={online ? memVal : null}
+            />
           </View>
           <View style={{ flexGrow: 1, flexBasis: '46%' }}>
-            <Kpi label="Disk" value={online ? pct(firstDiskPct(l?.disks_json)) : EM_DASH} tone={barKind(firstDiskPct(l?.disks_json)) || undefined} />
+            <Kpi
+              label="Disk"
+              value={online ? pct(diskVal) : EM_DASH}
+              tone={barKind(diskVal) || undefined}
+              channel="disk"
+              progress={online ? diskVal : null}
+            />
           </View>
           <View style={{ flexGrow: 1, flexBasis: '46%' }}>
-            <Kpi label="Load 1m" value={online ? load : EM_DASH} />
+            <Kpi label="Load 1m" value={online ? load : EM_DASH} channel="traffic" />
           </View>
         </View>
 
         <Card>
-          <LiveNet id={Number(id)} fallbackRx={l?.net_rx_bps ?? 0} fallbackTx={l?.net_tx_bps ?? 0}>
-            {(rx, tx) => <Row first label="Net" value={online ? `↓ ${bps(rx)}  ↑ ${bps(tx)}` : EM_DASH} />}
-          </LiveNet>
-          <Row label="TCP conns" value={online && l?.tcp_conn != null ? String(l.tcp_conn) : EM_DASH} />
+          <Row first label="Net" value={online ? `↓ ${bps(rx)}  ↑ ${bps(tx)}` : EM_DASH} />
+          <Row label="TCP conns" value={online && tcpConn != null ? String(tcpConn) : EM_DASH} />
           <Row label="OS / Arch" value={`${nullStr(row.agent_os) || EM_DASH} / ${nullStr(row.agent_arch) || EM_DASH}`} />
           <Row label="Kernel" value={kernel || EM_DASH} />
           <Row label="Last seen" value={lastSeen ? relTime(lastSeen) : EM_DASH} />

@@ -55,8 +55,12 @@ func TestTaggingConn_ForwardsLiveTelemetryFields(t *testing.T) {
 	load1 := 1.15
 	tcp := 48
 	err := tc.WriteJSON(agentapi.LiveNetSample{
-		RxBps:    120,
-		TxBps:    240,
+		RxBps: 120,
+		TxBps: 240,
+		NetIfaces: []agentapi.NetIface{
+			{Name: "eth0", RxBps: 100, TxBps: 200, RxBytes: 1000, TxBytes: 2000},
+			{Name: "eth1", RxBps: 20, TxBps: 40, RxBytes: 500, TxBytes: 600},
+		},
 		CPUPct:   &cpu,
 		MemPct:   &memPct,
 		DisksPct: []float64{25.5},
@@ -70,7 +74,7 @@ func TestTaggingConn_ForwardsLiveTelemetryFields(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected wallLiveFrame, got %T", inner.got[0])
 	}
-	if f.ServerID != 7 || f.CPUPct == nil || *f.CPUPct != 37.5 || f.MemPct == nil || *f.MemPct != 62.0 || len(f.DisksPct) != 1 || f.Load1 == nil || *f.Load1 != 1.15 || f.TCPConn == nil || *f.TCPConn != 48 {
+	if f.ServerID != 7 || f.CPUPct == nil || *f.CPUPct != 37.5 || f.MemPct == nil || *f.MemPct != 62.0 || len(f.DisksPct) != 1 || f.Load1 == nil || *f.Load1 != 1.15 || f.TCPConn == nil || *f.TCPConn != 48 || len(f.NetIfaces) != 2 || f.NetIfaces[0].Name != "eth0" || f.NetIfaces[1].Name != "eth1" {
 		t.Fatalf("unexpected forwarded frame: %+v", f)
 	}
 }

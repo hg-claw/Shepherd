@@ -27,6 +27,7 @@ import { openConsole } from '@/api/console'
 import { useConsoleTabs } from '@/store/consoleTabs'
 import { LoadingState } from '@/components/LoadingState'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { cn } from '@/lib/utils'
 
 export default function AdminServerDetail() {
   const { id: idStr } = useParams<{ id: string }>()
@@ -68,6 +69,7 @@ export default function AdminServerDetail() {
   const live = useLiveNet(id)
 
   const [interval, setIntervalSecs] = useState(30)
+  const [selectedIface, setSelectedIface] = useState<string>('all')
   const [repairToken, setRepairToken] = useState<{ token: string; expires: string } | null>(null)
   const [installPanel, setInstallPanel] = useState<{ command: string; expires_at: string } | null>(null)
   // CN mirror toggle. Affects both "Install command" and "Update agent"
@@ -480,23 +482,98 @@ export default function AdminServerDetail() {
         </CardContent>
       </Card>
       <Card>
-        <CardHeader><CardTitle>实时网速</CardTitle></CardHeader>
-        <CardContent className="min-w-0">
+        <CardHeader>
+          <CardTitle className="flex items-center justify-between gap-2">
+            <span>实时网速</span>
+            {(live.ifaces?.length ?? 0) > 1 && (
+              <span className="font-mono text-2xs font-normal text-muted-foreground">
+                {live.ifaces!.length} NICs
+              </span>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="min-w-0 space-y-3">
           {live.rx === null ? (
             <p className="text-muted-foreground text-xs">{live.connected ? '等待数据…' : '未连接'}</p>
-          ) : (
-            <>
-              <div className="text-sm mb-2">↑ {bps(live.tx ?? 0)}　↓ {bps(live.rx ?? 0)}</div>
-              <TimeSeriesChart
-                series={[
-                  { name: 'rx', values: live.rxSeries },
-                  { name: 'tx', values: live.txSeries },
-                ]}
-                yFormat={(v) => bps(v)}
-                tooltipFormat={(v) => bps(v)}
-              />
-            </>
-          )}
+          ) : (() => {
+            const liveIfaces = live.ifaces ?? []
+            const multiNIC = liveIfaces.length > 1
+            const activeIface = multiNIC && selectedIface !== 'all' && liveIfaces.some((n) => n.name === selectedIface)
+              ? selectedIface
+              : 'all'
+            const activeSeries = activeIface === 'all'
+              ? { rx: live.rxSeries, tx: live.txSeries }
+              : (live.ifaceSeries?.[activeIface] ?? { rx: [], tx: [] })
+            return (
+              <>
+                <div className="text-sm font-mono tabular-nums">
+                  ↑ {bps(live.tx ?? 0)}　↓ {bps(live.rx ?? 0)}
+                </div>
+                {multiNIC && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIface('all')}
+                      className={cn(
+                        'rounded-md border px-3 py-2 text-left transition-colors',
+                        activeIface === 'all'
+                          ? 'border-primary bg-accent/50'
+                          : 'border-border bg-sunken hover:border-strong',
+                      )}
+                    >
+                      <div className="font-mono text-xs font-semibold text-foreground">
+                        {t('server.all_ifaces', 'All interfaces')}
+                      </div>
+                      <div className="mt-1 flex items-center gap-3 font-mono tabular-nums text-xs">
+                        <span className="text-metric-rx">↓ {bps(live.rx ?? 0)}</span>
+                        <span className="text-metric-tx">↑ {bps(live.tx ?? 0)}</span>
+                      </div>
+                    </button>
+                    {liveIfaces.map((nic) => {
+                      const isSel = activeIface === nic.name
+                      const active = nic.rx_bps > 0 || nic.tx_bps > 0
+                      return (
+                        <button
+                          key={nic.name}
+                          type="button"
+                          onClick={() => setSelectedIface(nic.name)}
+                          className={cn(
+                            'rounded-md border px-3 py-2 text-left transition-colors',
+                            isSel
+                              ? 'border-primary bg-accent/50'
+                              : 'border-border bg-sunken hover:border-strong',
+                          )}
+                        >
+                          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground">
+                            <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', active ? 'bg-ok' : 'bg-fg-dim')} />
+                            <span className="truncate">{nic.name}</span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-3 font-mono tabular-nums text-xs">
+                            <span className="text-metric-rx">↓ {bps(nic.rx_bps)}</span>
+                            <span className="text-metric-tx">↑ {bps(nic.tx_bps)}</span>
+                          </div>
+                          {(nic.rx_bytes != null || nic.tx_bytes != null) && (
+                            <div className="mt-1 flex items-center gap-3 font-mono tabular-nums text-2xs text-muted-foreground">
+                              <span>↓ {bytes(nic.rx_bytes ?? 0)}</span>
+                              <span>↑ {bytes(nic.tx_bytes ?? 0)}</span>
+                            </div>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                <TimeSeriesChart
+                  series={[
+                    { name: activeIface === 'all' ? 'rx' : `${activeIface} rx`, values: activeSeries.rx },
+                    { name: activeIface === 'all' ? 'tx' : `${activeIface} tx`, values: activeSeries.tx },
+                  ]}
+                  yFormat={(v) => bps(v)}
+                  tooltipFormat={(v) => bps(v)}
+                />
+              </>
+            )
+          })()}
         </CardContent>
       </Card>
       {points.length > 0 && (

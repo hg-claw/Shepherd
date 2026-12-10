@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { useEffect } from 'react'
+import type { NetIface } from './public'
 
 export type LiveVal = {
   ts?: string
   rx_bps: number
   tx_bps: number
+  net_ifaces?: NetIface[]
   cpu_pct?: number
   mem_pct?: number
   disks_pct?: number[]
@@ -39,6 +41,7 @@ type RawWallLiveFrame = {
   ts?: string
   rx_bps: number
   tx_bps: number
+  net_ifaces?: NetIface[]
   cpu_pct?: number
   mem_pct?: number
   disks_pct?: number[]
@@ -77,6 +80,7 @@ export function useWallLiveConnection(): void {
           const f = JSON.parse(ev.data as string) as RawWallLiveFrame
           const extra: Omit<LiveVal, 'rx_bps' | 'tx_bps'> = {}
           if (f.ts !== undefined) extra.ts = f.ts
+          if (f.net_ifaces !== undefined) extra.net_ifaces = f.net_ifaces
           if (f.cpu_pct !== undefined) extra.cpu_pct = f.cpu_pct
           if (f.mem_pct !== undefined) extra.mem_pct = f.mem_pct
           if (f.disks_pct !== undefined) extra.disks_pct = f.disks_pct

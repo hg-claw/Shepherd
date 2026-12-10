@@ -165,6 +165,28 @@ describe('ServerDetail — Live net card', () => {
     expect(screen.getByText('实时网速')).toBeTruthy()
     expect(screen.getByText('未连接')).toBeTruthy()
   })
+
+  it('renders individual NIC cards when host has multiple interfaces', () => {
+    mockLiveNet = {
+      rx: 300,
+      tx: 500,
+      ifaces: [
+        { name: 'eth0', rx_bps: 200, tx_bps: 300, rx_bytes: 1024 * 1024, tx_bytes: 2 * 1024 * 1024 },
+        { name: 'eth1', rx_bps: 100, tx_bps: 200, rx_bytes: 512 * 1024, tx_bytes: 256 * 1024 },
+      ],
+      ifaceSeries: {
+        eth0: { rx: [{ ts: 't', v: 200 }], tx: [{ ts: 't', v: 300 }] },
+        eth1: { rx: [{ ts: 't', v: 100 }], tx: [{ ts: 't', v: 200 }] },
+      },
+      rxSeries: [{ ts: 't', v: 300 }],
+      txSeries: [{ ts: 't', v: 500 }],
+      connected: true,
+    }
+    renderPage()
+    expect(screen.getByText('2 NICs')).toBeTruthy()
+    expect(screen.getByText('eth0')).toBeTruthy()
+    expect(screen.getByText('eth1')).toBeTruthy()
+  })
 })
 
 describe('ServerDetail — Traffic card', () => {

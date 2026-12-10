@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import type { NetIface } from './public'
 
 export type LiveNetSample = {
   ts: string
   rx_bps: number
   tx_bps: number
+  net_ifaces?: NetIface[]
   cpu_pct?: number
   mem_used?: number
   mem_total?: number
@@ -13,6 +15,7 @@ export type LiveNetSample = {
   tcp_conn?: number
 }
 export type LivePoint = { ts: string; v: number }
+export type IfaceSeriesMap = Record<string, { rx: LivePoint[]; tx: LivePoint[] }>
 
 export function liveNetWSURL(id: number): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -24,6 +27,8 @@ const WINDOW = 60
 export function useLiveNet(id: number) {
   const [rx, setRx] = useState<number | null>(null)
   const [tx, setTx] = useState<number | null>(null)
+  const [ifaces, setIfaces] = useState<NetIface[]>([])
+  const [ifaceSeries, setIfaceSeries] = useState<IfaceSeriesMap>({})
   const [cpu, setCpu] = useState<number | null>(null)
   const [memPct, setMemPct] = useState<number | null>(null)
   const [load1, setLoad1] = useState<number | null>(null)
@@ -48,6 +53,20 @@ export function useLiveNet(id: number) {
       }
       setRx(s.rx_bps)
       setTx(s.tx_bps)
+      if (s.net_ifaces && s.net_ifaces.length > 0) {
+        setIfaces(s.net_ifaces)
+        setIfaceSeries((prev) => {
+          const next: IfaceSeriesMap = { ...prev }
+          for (const nic of s.net_ifaces!) {
+            const cur = next[nic.name] ?? { rx: [], tx: [] }
+            next[nic.name] = {
+              rx: [...cur.rx, { ts: s.ts, v: nic.rx_bps }].slice(-WINDOW),
+              tx: [...cur.tx, { ts: s.ts, v: nic.tx_bps }].slice(-WINDOW),
+            }
+          }
+          return next
+        })
+      }
       if (s.cpu_pct !== undefined) setCpu(s.cpu_pct)
       if (s.mem_pct !== undefined) setMemPct(s.mem_pct)
       else if (s.mem_used !== undefined && s.mem_total) setMemPct((s.mem_used / s.mem_total) * 100)
@@ -63,5 +82,5 @@ export function useLiveNet(id: number) {
     }
   }, [id])
 
-  return { rx, tx, cpu, memPct, load1, tcpConn, rxSeries, txSeries, connected }
+  return { rx, tx, ifaces, ifaceSeries, cpu, memPct, load1, tcpConn, rxSeries, txSeries, connected }
 }

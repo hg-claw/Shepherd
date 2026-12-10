@@ -51,8 +51,12 @@ func (a *LiveNetAPI) AttachWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	detach := a.Hub.Attach(id, &wsLiveConn{conn: conn})
+	wsConn := &wsLiveConn{conn: conn}
+	detach := a.Hub.Attach(id, wsConn)
 	defer detach()
+	if latestSample, ok := a.Hub.Latest(id); ok {
+		_ = wsConn.WriteJSON(latestSample)
+	}
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
 			return

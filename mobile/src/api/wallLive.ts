@@ -4,8 +4,17 @@ import { create } from 'zustand'
 import { useAuth } from '@/store/auth'
 import { wsURL } from '@/lib/wsurl'
 
+export type NetIface = {
+  name: string
+  rx_bps: number
+  tx_bps: number
+  rx_bytes?: number
+  tx_bytes?: number
+}
+
 export type LiveTelemetryExtra = {
   ts?: string
+  net_ifaces?: NetIface[]
   cpu_pct?: number
   mem_pct?: number
   disks_pct?: number[]
@@ -20,6 +29,7 @@ type WallLiveFrame = {
   rx_bps: number
   tx_bps: number
   ts?: string
+  net_ifaces?: NetIface[]
   cpu_pct?: number
   mem_pct?: number
   disks_pct?: number[]
@@ -43,6 +53,7 @@ export const useWallLiveStore = create<WallLiveState>((set) => ({
     set((s) => {
       const next: LiveVal = { rx_bps: rx, tx_bps: tx }
       if (extra?.ts !== undefined) next.ts = extra.ts
+      if (extra?.net_ifaces !== undefined) next.net_ifaces = extra.net_ifaces
       if (extra?.cpu_pct !== undefined) next.cpu_pct = extra.cpu_pct
       if (extra?.mem_pct !== undefined) next.mem_pct = extra.mem_pct
       if (extra?.disks_pct !== undefined) next.disks_pct = extra.disks_pct
@@ -77,6 +88,7 @@ export function useWallLiveConnection(): void {
           const f = JSON.parse(ev.data) as WallLiveFrame
           setFrame(f.server_id, f.rx_bps, f.tx_bps, {
             ts: f.ts,
+            net_ifaces: f.net_ifaces,
             cpu_pct: f.cpu_pct,
             mem_pct: f.mem_pct,
             disks_pct: f.disks_pct,

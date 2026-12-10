@@ -62,7 +62,7 @@ func (l *LiveSampler) Sample() (agentapi.LiveNetSample, bool) {
 	defer l.mu.Unlock()
 
 	now := time.Now().UTC()
-	rx, tx, _, _, netOK := l.netMeter.Sample()
+	rx, tx, _, _, ifaces, netOK := l.netMeter.SampleWithIfaces()
 
 	var cpuPctPtr *float64
 	if times, err := cpu.Times(false); err == nil && len(times) > 0 {
@@ -80,10 +80,11 @@ func (l *LiveSampler) Sample() (agentapi.LiveNetSample, bool) {
 	}
 
 	out := agentapi.LiveNetSample{
-		TS:     now,
-		RxBps:  rx,
-		TxBps:  tx,
-		CPUPct: cpuPctPtr,
+		TS:        now,
+		RxBps:     rx,
+		TxBps:     tx,
+		NetIfaces: ifaces,
+		CPUPct:    cpuPctPtr,
 	}
 
 	if v, err := mem.VirtualMemory(); err == nil && v != nil {

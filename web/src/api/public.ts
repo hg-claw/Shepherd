@@ -11,6 +11,14 @@ export type NetqualityISPSummary = {
   loss_pct: number
 }
 
+export type NetIface = {
+  name: string
+  rx_bps: number
+  tx_bps: number
+  rx_bytes?: number
+  tx_bytes?: number
+}
+
 export type PublicCard = {
   id: number
   alias: string
@@ -28,6 +36,7 @@ export type PublicCard = {
     disks_pct: number[]
     net_rx_bps: number
     net_tx_bps: number
+    net_ifaces?: NetIface[]
     load_1: number
     tcp_conn: number
   }

@@ -10,6 +10,7 @@ import {
   Activity,
   ExternalLink,
   Clock,
+  Network,
 } from 'lucide-react'
 import { Pill, type PillKind } from '@/components/Pill'
 import { OnlineDot } from '@/components/OnlineDot'
@@ -101,6 +102,7 @@ export function PublicServerDetailView({
   const diskVal = disksPct[0] ?? 0
   const load1Val = live?.load_1 ?? latest?.load_1 ?? 0
   const tcpVal = live?.tcp_conn ?? latest?.tcp_conn ?? 0
+  const netIfaces = live?.net_ifaces ?? latest?.net_ifaces ?? []
   const { kind, label } = statusKind({
     online: card.online,
     latest: hasMetrics
@@ -205,7 +207,14 @@ export function PublicServerDetailView({
         />
         <div className="shep-card rounded-lg p-3.5 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-2xs uppercase tracking-[0.06em] text-muted-foreground">
-            <span>{t('wall.col.network', 'Network ↓↑')}</span>
+            <span className="inline-flex items-center gap-1.5">
+              {t('wall.col.network', 'Network ↓↑')}
+              {hasMetrics && netIfaces.length > 1 && (
+                <span className="rounded bg-sunken border border-border/70 px-1 py-0.5 font-mono text-2xs normal-case tracking-normal text-muted-foreground">
+                  {netIfaces.length} NICs
+                </span>
+              )}
+            </span>
             <ArrowDownUp className="h-3.5 w-3.5 text-metric-tx" />
           </div>
           {hasMetrics ? (
@@ -230,6 +239,49 @@ export function PublicServerDetailView({
           </div>
         </div>
       </div>
+
+      {/* Per-NIC Network Interfaces (rendered when host reports multiple physical NICs) */}
+      {hasMetrics && netIfaces.length > 1 && (
+        <div className="shep-card rounded-lg p-3.5 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-medium text-sm">
+              <Network className="h-4 w-4 text-metric-tx" />
+              {t('public_detail.interfaces', 'Network interfaces')}
+            </span>
+            <span className="font-mono text-2xs text-muted-foreground">
+              {netIfaces.length} NICs
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {netIfaces.map((nic) => {
+              const active = nic.rx_bps > 0 || nic.tx_bps > 0
+              return (
+                <div
+                  key={nic.name}
+                  className="rounded-lg bg-sunken border border-border/70 px-3 py-2.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground truncate">
+                      <span className={cn('h-1.5 w-1.5 rounded-full shrink-0', active ? 'bg-ok' : 'bg-fg-dim')} />
+                      {nic.name}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono tabular-nums text-xs">
+                    <span className="font-semibold text-metric-rx truncate">↓ {bps(nic.rx_bps)}</span>
+                    <span className="font-semibold text-metric-tx truncate">↑ {bps(nic.tx_bps)}</span>
+                  </div>
+                  {(nic.rx_bytes != null || nic.tx_bytes != null) && (
+                    <div className="grid grid-cols-2 gap-2 font-mono tabular-nums text-2xs text-muted-foreground pt-1 border-t border-border/60">
+                      <span className="truncate">↓ {bytes(nic.rx_bytes ?? 0)}</span>
+                      <span className="truncate">↑ {bytes(nic.tx_bytes ?? 0)}</span>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* NetQuality ISP Latency & Packet Loss Section */}
       {(hasNetqSummary || hasNetqHistory) && (

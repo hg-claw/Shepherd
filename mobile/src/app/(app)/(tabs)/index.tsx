@@ -70,6 +70,7 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn
   const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
   const tx = live?.tx_bps ?? l?.net_tx_bps ?? 0
+  const netIfaces = live?.net_ifaces ?? []
   const st = statusOf({
     online,
     cpu: cpuVal ?? 0,
@@ -112,6 +113,19 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
               </Text>
             ) : null}
           </View>
+          {netIfaces.length > 1 ? (
+            <View style={{ marginTop: 7, paddingTop: 7, borderTopWidth: 1, borderTopColor: t.border, gap: 4 }}>
+              {netIfaces.map((nic) => (
+                <View key={nic.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontFamily: t.mono(), fontSize: 11, color: t.muted }}>
+                    {nic.name}
+                  </Text>
+                  <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.metricRx }}>↓ {bps(nic.rx_bps)}</Text>
+                  <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.metricTx }}>↑ {bps(nic.tx_bps)}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </>
       ) : (
         <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim, marginTop: 8 }}>agent offline</Text>

@@ -68,6 +68,7 @@ const liveMap: Record<
   {
     rx_bps: number
     tx_bps: number
+    net_ifaces?: { name: string; rx_bps: number; tx_bps: number; rx_bytes?: number; tx_bytes?: number }[]
     cpu_pct?: number
     mem_pct?: number
     disks_pct?: number[]
@@ -75,7 +76,16 @@ const liveMap: Record<
     tcp_conn?: number
   }
 > = {
-  [serverA.id]: { rx_bps: 999_000, tx_bps: 111_000, cpu_pct: 77.7, mem_pct: 68.5 },
+  [serverA.id]: {
+    rx_bps: 999_000,
+    tx_bps: 111_000,
+    net_ifaces: [
+      { name: 'eth0', rx_bps: 800_000, tx_bps: 90_000, rx_bytes: 1024 * 1024 * 10, tx_bytes: 1024 * 1024 * 5 },
+      { name: 'eth1', rx_bps: 199_000, tx_bps: 21_000, rx_bytes: 1024 * 1024 * 2, tx_bytes: 1024 * 1024 },
+    ],
+    cpu_pct: 77.7,
+    mem_pct: 68.5,
+  },
 }
 
 vi.mock('@/api/wallLive', () => ({
@@ -230,8 +240,10 @@ describe('Wall — public probe dashboard', () => {
     fireEvent.click(screen.getByText('Grid'))
     const card = screen.getByText('alpha').closest('[role="button"]')!
     fireEvent.click(card)
-    // Detail modal renders the telemetry redaction notice and range switcher
+    // Detail modal renders the telemetry redaction notice, range switcher, and per-NIC section
     expect(screen.getByText('Operational')).toBeTruthy()
     expect(screen.getByText('24h')).toBeTruthy()
+    expect(screen.getAllByText('eth0').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('eth1').length).toBeGreaterThan(0)
   })
 })

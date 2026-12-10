@@ -23,7 +23,16 @@ jest.mock('@/api/metrics', () => ({
   ...jest.requireActual('@/api/metrics'),
   useTelemetrySeries: jest.fn(),
 }))
-jest.mock('@/api/wallLive', () => ({ useLiveNet: () => ({ rx_bps: 4096, tx_bps: 100 }) }))
+jest.mock('@/api/wallLive', () => ({
+  useLiveNet: () => ({
+    rx_bps: 4096,
+    tx_bps: 100,
+    net_ifaces: [
+      { name: 'eth0', rx_bps: 3000, tx_bps: 80, rx_bytes: 1024 * 1024, tx_bytes: 512 * 1024 },
+      { name: 'eth1', rx_bps: 1096, tx_bps: 20, rx_bytes: 256 * 1024, tx_bytes: 128 * 1024 },
+    ],
+  }),
+}))
 import { useServersLatest, useHostTraffic, updateAgent, repairServer, deleteServer } from '@/api/servers'
 import { useTelemetrySeries } from '@/api/metrics'
 
@@ -81,6 +90,9 @@ test('renders metrics for a server', () => {
   expect(getAllByText('gamma').length).toBeGreaterThan(0)
   expect(getByText(/linux/)).toBeTruthy()
   expect(getByText(/4\.1 KB\/s/)).toBeTruthy()
+  expect(getByText('Network interfaces (2)')).toBeTruthy()
+  expect(getByText('eth0')).toBeTruthy()
+  expect(getByText('eth1')).toBeTruthy()
 })
 
 test('renders the History section with range selector and charts', () => {

@@ -335,6 +335,7 @@ export default function ServerDetail() {
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn
   const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
   const tx = live?.tx_bps ?? l?.net_tx_bps ?? 0
+  const netIfaces = live?.net_ifaces ?? []
   const st = statusOf({
     online,
     cpu: cpuVal ?? 0,
@@ -411,6 +412,38 @@ export default function ServerDetail() {
           <Row label="Kernel" value={kernel || EM_DASH} />
           <Row label="Last seen" value={lastSeen ? relTime(lastSeen) : EM_DASH} />
         </Card>
+
+        {online && netIfaces.length > 1 ? (
+          <Card>
+            <CardHead>{`Network interfaces (${netIfaces.length})`}</CardHead>
+            {netIfaces.map((nic, idx) => {
+              const active = nic.rx_bps > 0 || nic.tx_bps > 0
+              return (
+                <View
+                  key={nic.name}
+                  style={{
+                    paddingVertical: 10, paddingHorizontal: 14, gap: 4,
+                    borderTopWidth: idx === 0 ? 0 : 1, borderTopColor: t.border,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: active ? t.ok : t.fgDim }} />
+                    <Text style={{ fontFamily: t.mono(600), fontSize: 12.5, color: t.text }}>{nic.name}</Text>
+                    <View style={{ marginLeft: 'auto', flexDirection: 'row', gap: 10 }}>
+                      <Text style={{ fontFamily: t.mono(500), fontSize: 12, color: t.metricRx }}>↓ {bps(nic.rx_bps)}</Text>
+                      <Text style={{ fontFamily: t.mono(500), fontSize: 12, color: t.metricTx }}>↑ {bps(nic.tx_bps)}</Text>
+                    </View>
+                  </View>
+                  {(nic.rx_bytes != null || nic.tx_bytes != null) ? (
+                    <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.muted, marginLeft: 13 }}>
+                      {`total  ↓ ${bytes(nic.rx_bytes ?? 0)}  ↑ ${bytes(nic.tx_bytes ?? 0)}`}
+                    </Text>
+                  ) : null}
+                </View>
+              )
+            })}
+          </Card>
+        ) : null}
 
         <History id={row.id} />
 

@@ -61,6 +61,7 @@
   "public_detail": {
     "window": "Telemetry window",
     "netquality": "Network quality",
+    "interfaces": "Network interfaces",
     "redaction": "Identifying details (hostname, IP, datacenter) are intentionally redacted on the public status page."
   },
   "metric": { "cpu": "CPU", "mem": "Memory", "disk": "Disk", "net": "Network", "load": "Load", "tcp": "TCP" },

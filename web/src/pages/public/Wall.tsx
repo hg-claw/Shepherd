@@ -566,6 +566,7 @@ function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: 
   const memPct = live?.mem_pct ?? s.latest?.mem_pct
   const diskPct = live?.disks_pct?.[0] ?? s.latest?.disks_pct?.[0]
   const load1 = live?.load_1 ?? s.latest?.load_1
+  const netIfaces = live?.net_ifaces ?? s.latest?.net_ifaces ?? []
 
   return (
     <TableRow
@@ -626,16 +627,28 @@ function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: 
       {/* Network ↓↑ */}
       <TableCell>
         {s.online ? (
-          <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs whitespace-nowrap">
-            <LiveNetCell id={s.id} fallbackRx={s.latest?.net_rx_bps ?? 0} fallbackTx={s.latest?.net_tx_bps ?? 0}>
-              {(rx, tx) => (
-                <>
-                  <span className="text-metric-rx">↓ {bps(rx)}</span>
-                  <span className="text-metric-tx">↑ {bps(tx)}</span>
-                </>
-              )}
-            </LiveNetCell>
-          </div>
+          netIfaces.length > 1 ? (
+            <div className="flex flex-col gap-0.5 font-mono tabular-nums text-2xs whitespace-nowrap">
+              {netIfaces.map((nic) => (
+                <div key={nic.name} className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">{nic.name}</span>
+                  <span className="text-metric-rx">↓ {bps(nic.rx_bps)}</span>
+                  <span className="text-metric-tx">↑ {bps(nic.tx_bps)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs whitespace-nowrap">
+              <LiveNetCell id={s.id} fallbackRx={s.latest?.net_rx_bps ?? 0} fallbackTx={s.latest?.net_tx_bps ?? 0}>
+                {(rx, tx) => (
+                  <>
+                    <span className="text-metric-rx">↓ {bps(rx)}</span>
+                    <span className="text-metric-tx">↑ {bps(tx)}</span>
+                  </>
+                )}
+              </LiveNetCell>
+            </div>
+          )
         ) : (
           <span className="text-fg-dim">—</span>
         )}
@@ -674,6 +687,7 @@ function WallServerCard({
   const diskPct = disksPct[0] ?? 0
   const load1 = live?.load_1 ?? l?.load_1 ?? 0
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn ?? 0
+  const netIfaces = live?.net_ifaces ?? l?.net_ifaces ?? []
   const top = !hasMetrics ? -1 : Math.max(cpuPct, memPct, ...disksPct)
   const st: 'ok' | 'warn' | 'err' | 'offline' = !s.online
     ? 'offline'
@@ -735,21 +749,36 @@ function WallServerCard({
           </div>
 
           {/* Dual-column realtime Rx/Tx + paired cumulative traffic */}
-          <div className="grid grid-cols-2 gap-2.5 py-2 border-y border-border/70 font-mono tabular-nums">
-            <LiveNetCell id={s.id} fallbackRx={l?.net_rx_bps ?? 0} fallbackTx={l?.net_tx_bps ?? 0}>
-              {(rx, tx) => (
-                <>
-                  <div>
-                    <div className="text-xs font-semibold text-metric-rx truncate">↓ {bps(rx)}</div>
-                    <div className="text-2xs text-muted-foreground mt-0.5">↓ {bytes(s.traffic_rx_bytes ?? 0)}</div>
+          <div className="py-2 border-y border-border/70 font-mono tabular-nums space-y-1.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <LiveNetCell id={s.id} fallbackRx={l?.net_rx_bps ?? 0} fallbackTx={l?.net_tx_bps ?? 0}>
+                {(rx, tx) => (
+                  <>
+                    <div>
+                      <div className="text-xs font-semibold text-metric-rx truncate">↓ {bps(rx)}</div>
+                      <div className="text-2xs text-muted-foreground mt-0.5">↓ {bytes(s.traffic_rx_bytes ?? 0)}</div>
+                    </div>
+                    <div>
+                      <div className="text-xs font-semibold text-metric-tx truncate">↑ {bps(tx)}</div>
+                      <div className="text-2xs text-muted-foreground mt-0.5">↑ {bytes(s.traffic_tx_bytes ?? 0)}</div>
+                    </div>
+                  </>
+                )}
+              </LiveNetCell>
+            </div>
+            {netIfaces.length > 1 && (
+              <div className="pt-1.5 border-t border-border/50 space-y-1">
+                {netIfaces.map((nic) => (
+                  <div key={nic.name} className="flex items-center justify-between gap-2 text-2xs">
+                    <span className="text-muted-foreground truncate">{nic.name}</span>
+                    <span className="flex items-center gap-2 shrink-0">
+                      <span className="text-metric-rx">↓ {bps(nic.rx_bps)}</span>
+                      <span className="text-metric-tx">↑ {bps(nic.tx_bps)}</span>
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-xs font-semibold text-metric-tx truncate">↑ {bps(tx)}</div>
-                    <div className="text-2xs text-muted-foreground mt-0.5">↑ {bytes(s.traffic_tx_bytes ?? 0)}</div>
-                  </div>
-                </>
-              )}
-            </LiveNetCell>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Latency & Loss + 24-segment heartbeat health bar */}

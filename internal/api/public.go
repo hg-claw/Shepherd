@@ -116,14 +116,15 @@ type publicCard struct {
 }
 
 type latest struct {
-	TS       time.Time `json:"ts"`
-	CPUPct   float64   `json:"cpu_pct"`
-	MemPct   float64   `json:"mem_pct"`
-	DisksPct []float64 `json:"disks_pct"`
-	NetRxBps int64     `json:"net_rx_bps"`
-	NetTxBps int64     `json:"net_tx_bps"`
-	Load1    float64   `json:"load_1"`
-	TCPConn  int       `json:"tcp_conn"`
+	TS        time.Time           `json:"ts"`
+	CPUPct    float64             `json:"cpu_pct"`
+	MemPct    float64             `json:"mem_pct"`
+	DisksPct  []float64           `json:"disks_pct"`
+	NetRxBps  int64               `json:"net_rx_bps"`
+	NetTxBps  int64               `json:"net_tx_bps"`
+	NetIfaces []agentapi.NetIface `json:"net_ifaces,omitempty"`
+	Load1     float64             `json:"load_1"`
+	TCPConn   int                 `json:"tcp_conn"`
 }
 
 func (a *PublicAPI) Servers_ListPublic(w http.ResponseWriter, r *http.Request) {
@@ -329,6 +330,9 @@ func overlayPublicLive(cur *latest, s agentapi.LiveNetSample) *latest {
 	}
 	cur.NetRxBps = s.RxBps
 	cur.NetTxBps = s.TxBps
+	if len(s.NetIfaces) > 0 {
+		cur.NetIfaces = append([]agentapi.NetIface(nil), s.NetIfaces...)
+	}
 	if s.CPUPct != nil {
 		cur.CPUPct = *s.CPUPct
 	}
@@ -352,15 +356,16 @@ func overlayPublicLive(cur *latest, s agentapi.LiveNetSample) *latest {
 // wallLiveFrame is one live telemetry sample tagged with its server, streamed
 // to the public wall's multiplexed WebSocket.
 type wallLiveFrame struct {
-	ServerID int64     `json:"server_id"`
-	TS       time.Time `json:"ts"`
-	RxBps    int64     `json:"rx_bps"`
-	TxBps    int64     `json:"tx_bps"`
-	CPUPct   *float64  `json:"cpu_pct,omitempty"`
-	MemPct   *float64  `json:"mem_pct,omitempty"`
-	DisksPct []float64 `json:"disks_pct,omitempty"`
-	Load1    *float64  `json:"load_1,omitempty"`
-	TCPConn  *int      `json:"tcp_conn,omitempty"`
+	ServerID  int64               `json:"server_id"`
+	TS        time.Time           `json:"ts"`
+	RxBps     int64               `json:"rx_bps"`
+	TxBps     int64               `json:"tx_bps"`
+	NetIfaces []agentapi.NetIface `json:"net_ifaces,omitempty"`
+	CPUPct    *float64            `json:"cpu_pct,omitempty"`
+	MemPct    *float64            `json:"mem_pct,omitempty"`
+	DisksPct  []float64           `json:"disks_pct,omitempty"`
+	Load1     *float64            `json:"load_1,omitempty"`
+	TCPConn   *int                `json:"tcp_conn,omitempty"`
 }
 
 func makeWallLiveFrame(serverID int64, s agentapi.LiveNetSample) wallLiveFrame {
@@ -370,15 +375,16 @@ func makeWallLiveFrame(serverID int64, s agentapi.LiveNetSample) wallLiveFrame {
 		memPct = &p
 	}
 	return wallLiveFrame{
-		ServerID: serverID,
-		TS:       s.TS,
-		RxBps:    s.RxBps,
-		TxBps:    s.TxBps,
-		CPUPct:   s.CPUPct,
-		MemPct:   memPct,
-		DisksPct: s.DisksPct,
-		Load1:    s.Load1,
-		TCPConn:  s.TCPConn,
+		ServerID:  serverID,
+		TS:        s.TS,
+		RxBps:     s.RxBps,
+		TxBps:     s.TxBps,
+		NetIfaces: s.NetIfaces,
+		CPUPct:    s.CPUPct,
+		MemPct:    memPct,
+		DisksPct:  s.DisksPct,
+		Load1:     s.Load1,
+		TCPConn:   s.TCPConn,
 	}
 }
 

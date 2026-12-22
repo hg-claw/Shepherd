@@ -23,6 +23,7 @@
     "heartbeat": "Recent health",
     "quick_inspect": "Quick preview",
     "open_full_detail": "Open full telemetry",
+    "detail_desc": "Real-time and historical server telemetry",
     "hero": {
       "nodes": "Node status",
       "network": "Network overview",
@@ -62,7 +63,13 @@
     "window": "Telemetry window",
     "netquality": "Network quality",
     "interfaces": "Network interfaces",
-    "redaction": "Identifying details (hostname, IP, datacenter) are intentionally redacted on the public status page."
+    "redaction": "Identifying details (hostname, IP, datacenter) are intentionally redacted on the public status page.",
+    "not_found": "Server not found",
+    "status_ok": "Operational",
+    "status_warn": "Degraded",
+    "status_err": "Critical",
+    "status_offline": "Offline",
+    "waiting_telemetry": "Waiting for telemetry…"
   },
   "metric": { "cpu": "CPU", "mem": "Memory", "disk": "Disk", "net": "Network", "load": "Load", "tcp": "TCP" },
   "level": { "low": "low", "mid": "med", "high": "high", "alert": "alert" },
@@ -88,7 +95,15 @@
     "install_done": "Install complete",
     "install_failed": "Install failed",
     "save": "Save",
+    "saving": "Saving…",
     "saved": "Saved",
+    "dashboard_sub": "Fleet at a glance.",
+    "regions": "Regions",
+    "all_hosts": "all hosts →",
+    "online_suffix": "online",
+    "alert_suffix": "alert",
+    "recent_activity": "Recent activity",
+    "audit_log": "audit log →",
     "summary": {
       "total": "Total",
       "online": "Online",
@@ -109,11 +124,13 @@
     "default_telemetry_interval_seconds": "Default sampling interval (sec)",
     "tab": {
       "about": "About",
+      "account": "Account",
       "storage": "Storage",
       "keys": "Recovery key",
       "security": "Security & sandbox",
       "audit": "Audit & retention",
-      "appearance": "Appearance"
+      "appearance": "Appearance",
+      "traffic": "Traffic"
     },
     "appearance_hint": "Theme and language live in the top bar so you can change them on any page.",
     "phase2_header": "Remote Ops",

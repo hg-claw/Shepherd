@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { View, Text, ScrollView, RefreshControl, ActivityIndicator } from 'react-native'
+import { View, Text, ScrollView, RefreshControl, ActivityIndicator, Alert } from 'react-native'
 import { useRouter } from 'expo-router'
 import { usePlugins, enablePlugin, disablePlugin, type Plugin } from '@/api/plugins'
 import { useSshauditOverview } from '@/api/sshaudit'
@@ -55,10 +55,20 @@ export default function PluginsList() {
   const plugins = q.data ?? []
   const enabledCount = plugins.filter((p) => p.enabled).length
 
+  const [refreshing, setRefreshing] = useState(false)
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try { await q.refetch() } finally { setRefreshing(false) }
+  }
+
   const onToggle = async (p: Plugin, on: boolean) => {
-    if (on) await enablePlugin(p.id)
-    else await disablePlugin(p.id)
-    await q.refetch()
+    try {
+      if (on) await enablePlugin(p.id)
+      else await disablePlugin(p.id)
+      await q.refetch()
+    } catch (e) {
+      Alert.alert('Update failed', e instanceof Error ? e.message : 'request failed')
+    }
   }
 
   const cats = new Map<string, Plugin[]>()
@@ -80,7 +90,7 @@ export default function PluginsList() {
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: 16, paddingBottom: 92, gap: 16 }}
-          refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={q.refetch} tintColor={t.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
         >
           {ordered.length === 0 ? <Empty>No plugins.</Empty> : null}
           {ordered.map(([cat, ps]) => (

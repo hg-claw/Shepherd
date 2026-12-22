@@ -50,14 +50,14 @@ func LatestPerISP(ctx context.Context, db *sqlx.DB, serverID int64) []ISPSummary
 	var rows []ISPSummary
 	err := db.SelectContext(ctx, &rows, `
 		SELECT t.isp AS isp,
-		       AVG(s.rtt_avg_ms) AS rtt_avg_ms,
+		       COALESCE(AVG(s.rtt_avg_ms), 0) AS rtt_avg_ms,
 		       AVG(s.loss_pct)   AS loss_pct
 		  FROM netquality_targets t
 		  JOIN netquality_samples_raw s ON s.target_id = t.id
 		 WHERE s.server_id = $1
 		   AND t.enabled = true
 		   AND s.ts > $2
-		   AND s.status = 'ok'
+		   AND s.status IN ('ok', 'lost')
 		 GROUP BY t.isp
 		 ORDER BY t.isp`,
 		serverID, cutoff)
@@ -87,7 +87,7 @@ func LatestPerISPForAll(ctx context.Context, db *sqlx.DB, ids []int64) map[int64
 	cutoff := time.Now().UTC().Add(-1 * time.Duration(LookbackSeconds) * time.Second)
 	query, args, err := sqlx.In(`
 		SELECT s.server_id AS server_id, t.isp AS isp,
-		       AVG(s.rtt_avg_ms) AS rtt_avg_ms,
+		       COALESCE(AVG(s.rtt_avg_ms), 0) AS rtt_avg_ms,
 		       AVG(s.loss_pct)   AS loss_pct
 		  FROM netquality_targets t
 		  JOIN netquality_samples_raw s ON s.target_id = t.id
@@ -96,7 +96,7 @@ func LatestPerISPForAll(ctx context.Context, db *sqlx.DB, ids []int64) map[int64
 		   AND h.enabled = true
 		   AND t.enabled = true
 		   AND s.ts > ?
-		   AND s.status = 'ok'
+		   AND s.status IN ('ok', 'lost')
 		 GROUP BY s.server_id, t.isp
 		 ORDER BY s.server_id, t.isp`, ids, cutoff)
 	if err != nil {

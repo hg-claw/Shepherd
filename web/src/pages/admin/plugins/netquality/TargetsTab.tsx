@@ -20,6 +20,7 @@ import {
 } from '@/api/netquality'
 import { useUI } from '@/store/ui'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { LoadingState } from '@/components/LoadingState'
 import { cn } from '@/lib/utils'
 
 const ISP_LABEL_FALLBACK: Record<NetqualityISP, string> = {
@@ -189,7 +190,9 @@ export default function TargetsTab() {
             </span>
           )}
           {st?.last_error && (
-            <Pill kind="err">{st.last_error.slice(0, 80)}</Pill>
+            <span title={st.last_error}>
+              <Pill kind="err">{st.last_error.length > 80 ? `${st.last_error.slice(0, 80)}…` : st.last_error}</Pill>
+            </span>
           )}
         </div>
         <Button
@@ -246,11 +249,13 @@ export default function TargetsTab() {
         onConfirm={() => { if (removeTarget) remove.mutate(removeTarget.id) }}
       />
 
-      {allTargets.length === 0 && (
+      {targetsQ.isLoading ? (
+        <LoadingState />
+      ) : allTargets.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t('netquality.empty.targets', 'No targets synced yet. Click "Sync now" to fetch nodes from zstaticcdn.com.')}
         </p>
-      )}
+      ) : null}
 
       {allTargets.length > 0 && filtered.length === 0 && (
         <p className="text-sm text-muted-foreground">
@@ -296,7 +301,7 @@ export default function TargetsTab() {
                     <TableCell>
                       <Switch
                         checked={target.enabled}
-                        disabled={toggle.isPending}
+                        disabled={toggle.isPending && toggle.variables?.id === target.id}
                         onCheckedChange={(v) => toggle.mutate({ id: target.id, enabled: v })}
                       />
                     </TableCell>
@@ -306,7 +311,7 @@ export default function TargetsTab() {
                           variant="ghost"
                           size="xs"
                           className="w-7 p-0"
-                          disabled={remove.isPending}
+                          disabled={remove.isPending && remove.variables === target.id}
                           onClick={() => setRemoveTarget(target)}
                           title={t('admin.delete', 'Delete')}
                         >
@@ -343,7 +348,15 @@ function NewTargetForm() {
     onError: (e: unknown) => toast('error', String((e as Error)?.message ?? e)),
   })
   return (
-    <div className="border rounded-md bg-elev p-3 flex items-center gap-2 flex-wrap">
+    <form
+      className="border rounded-md bg-elev p-3 flex items-center gap-2 flex-wrap"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!create.isPending && host && label) {
+          create.mutate({ isp, region, label, host })
+        }
+      }}
+    >
       <Select value={isp} onValueChange={(v) => setISP(v as NetqualityISP)}>
         <SelectTrigger className="h-8 w-32 text-xs">
           <SelectValue />
@@ -375,13 +388,13 @@ function NewTargetForm() {
         onChange={(e) => setHost(e.target.value)}
       />
       <Button
+        type="submit"
         size="sm"
         disabled={create.isPending || !host || !label}
-        onClick={() => create.mutate({ isp, region, label, host })}
       >
         <Plus className="h-3.5 w-3.5 mr-1" />
         {t('netquality.targets.add_custom', 'Add custom')}
       </Button>
-    </div>
+    </form>
   )
 }

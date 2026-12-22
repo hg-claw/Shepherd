@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ListChecks } from 'lucide-react'
@@ -77,7 +78,7 @@ export default function HostsTab() {
               key={s.id}
               server={s}
               host={hostByID.get(s.id)}
-              busy={apply.isPending}
+              busy={apply.isPending && apply.variables?.serverID === s.id}
               onApply={(enabled, interval) => apply.mutate({ serverID: s.id, enabled, interval })}
               onPickTargets={() => setTargetsFor({ id: s.id, name: s.name })}
             />
@@ -119,16 +120,12 @@ function HostRow({
   const [enabled, setEnabled] = useState<boolean>(host?.enabled ?? false)
   const [interval, setInterval] = useState<number>(host?.sample_interval_seconds ?? 300)
   // Resync local state when server data changes underneath us (other tab,
-  // batch toggle, etc.). Strict-mode safe because effect compares values.
-  if (host && (host.enabled !== enabled || host.sample_interval_seconds !== interval)) {
-    // Only sync when the operator hasn't started editing — we never want
-    // to clobber an in-flight click. Cheapest signal: if mutation isn't
-    // pending. (busy is the mutation's own pending flag.)
-    if (!busy) {
-      setEnabled(host.enabled)
-      setInterval(host.sample_interval_seconds)
-    }
-  }
+  // batch toggle, etc.) unless this row currently has an in-flight mutation.
+  useEffect(() => {
+    if (!host || busy) return
+    setEnabled(host.enabled)
+    setInterval(host.sample_interval_seconds)
+  }, [host, busy])
 
   const sshHost = server.ssh_host?.Valid ? server.ssh_host.String : null
   const lastErr = host?.last_error
@@ -172,7 +169,9 @@ function HostRow({
       </TableCell>
       <TableCell>
         {lastErr ? (
-          <Pill kind="err">{lastErr.slice(0, 60)}</Pill>
+          <span title={lastErr}>
+            <Pill kind="err">{lastErr.length > 60 ? `${lastErr.slice(0, 60)}…` : lastErr}</Pill>
+          </span>
         ) : (
           <span className="text-muted-foreground text-xs">—</span>
         )}
@@ -195,9 +194,9 @@ function HostRow({
             </Button>
           )}
           <Button asChild variant="ghost" size="xs" className="text-2xs">
-            <a href={`/admin/plugins/netquality/results?server_id=${server.id}`}>
+            <Link to={`/admin/plugins/netquality/results?server_id=${server.id}`}>
               {t('netquality.hosts.results_link', 'Results →')}
-            </a>
+            </Link>
           </Button>
         </span>
       </TableCell>

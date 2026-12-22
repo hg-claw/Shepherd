@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { useConsoleTabs } from '@/store/consoleTabs'
 import { cn } from '@/lib/utils'
@@ -7,6 +7,15 @@ import { XtermPane } from './XtermPane'
 export function ConsoleDock() {
   const { tabs, active, focus, close } = useConsoleTabs()
   const [collapsed, setCollapsed] = useState(false)
+  const prevCountRef = useRef(tabs.length)
+
+  useEffect(() => {
+    if (tabs.length > prevCountRef.current) {
+      setCollapsed(false)
+    }
+    prevCountRef.current = tabs.length
+  }, [tabs.length])
+
   if (tabs.length === 0) return null
 
   return (
@@ -35,14 +44,10 @@ export function ConsoleDock() {
         {/* Tabs */}
         <div className="flex gap-1 flex-1 min-w-0 overflow-x-auto">
           {tabs.map((t) => (
-            <button
+            <div
               key={t.id}
-              onClick={() => {
-                focus(t.id)
-                setCollapsed(false)
-              }}
               className={cn(
-                'group flex items-center gap-1.5 px-2.5 py-1 text-2xs rounded-md shrink-0 max-w-[13rem]',
+                'group flex items-center gap-1 pl-2.5 pr-1 py-1 text-2xs rounded-md shrink-0 max-w-[13rem]',
                 'border transition-colors',
                 t.id === active
                   ? 'bg-accent/35 border-primary/40 text-console-fg font-medium'
@@ -50,33 +55,39 @@ export function ConsoleDock() {
                 t.status === 'exited' && 'opacity-60',
               )}
             >
-              {/* Status dot */}
-              <span
-                className={cn(
-                  'inline-block h-1.5 w-1.5 rounded-full shrink-0',
-                  t.status === 'open' ? 'bg-ok' : 'bg-console-muted',
-                )}
-              />
-              <span className="truncate">
-                {t.title}
-                {t.status === 'exited' ? ` (exit ${t.exitCode})` : ''}
-              </span>
-              <span
-                role="button"
+              <button
+                type="button"
+                onClick={() => {
+                  focus(t.id)
+                  setCollapsed(false)
+                }}
+                className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+              >
+                {/* Status dot */}
+                <span
+                  className={cn(
+                    'inline-block h-1.5 w-1.5 rounded-full shrink-0',
+                    t.status === 'open' ? 'bg-ok' : 'bg-console-muted',
+                  )}
+                />
+                <span className="truncate">
+                  {t.title}
+                  {t.status === 'exited' ? ` (exit ${t.exitCode})` : ''}
+                </span>
+              </button>
+              <button
+                type="button"
                 aria-label="close tab"
                 className={cn(
-                  'ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded',
-                  'opacity-0 group-hover:opacity-100 hover:bg-console-fg/10',
+                  'ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded shrink-0',
+                  'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-console-fg/10',
                   'transition-opacity',
                 )}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  close(t.id)
-                }}
+                onClick={() => close(t.id)}
               >
                 <X className="h-2.5 w-2.5" />
-              </span>
-            </button>
+              </button>
+            </div>
           ))}
         </div>
 
@@ -92,16 +103,14 @@ export function ConsoleDock() {
         </div>
       </div>
 
-      {/* Terminal panes */}
-      {!collapsed && (
-        <div className="flex-1 relative overflow-hidden">
-          {tabs.map((t) => (
-            <div key={t.id} className={cn('absolute inset-0', t.id === active ? '' : 'hidden')}>
-              <XtermPane tabId={t.id} sid={t.sid} />
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Terminal panes — stay mounted when collapsed so active SSH sessions survive */}
+      <div className={cn('flex-1 relative overflow-hidden', collapsed && 'hidden')}>
+        {tabs.map((t) => (
+          <div key={t.id} className={cn('absolute inset-0', t.id === active ? '' : 'hidden')}>
+            <XtermPane tabId={t.id} sid={t.sid} />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

@@ -32,20 +32,33 @@ export function memPct(p: Point | null): number | null {
   return (p.mem_used / p.mem_total) * 100
 }
 
-export function firstDiskPct(disksJSON?: string): number | null {
+export function maxDiskArr(disks?: number[] | null): number | null {
+  if (!disks || disks.length === 0) return null
+  return Math.max(...disks)
+}
+
+export function maxDiskPct(disksJSON?: string): number | null {
   if (!disksJSON) return null
   try {
     const arr = JSON.parse(disksJSON)
     if (!Array.isArray(arr) || arr.length === 0) return null
-    const d = arr[0] as { used?: number; total?: number; pct?: number }
-    if (typeof d.pct === 'number') return d.pct
-    if (typeof d.used === 'number' && typeof d.total === 'number' && d.total > 0) {
-      return (d.used / d.total) * 100
+    let best: number | null = null
+    for (const item of arr as { used?: number; total?: number; pct?: number }[]) {
+      let v: number | null = null
+      if (typeof item.pct === 'number') v = item.pct
+      else if (typeof item.used === 'number' && typeof item.total === 'number' && item.total > 0) {
+        v = (item.used / item.total) * 100
+      }
+      if (v != null && (best == null || v > best)) best = v
     }
-    return null
+    return best
   } catch {
     return null
   }
+}
+
+export function firstDiskPct(disksJSON?: string): number | null {
+  return maxDiskPct(disksJSON)
 }
 
 function lastSeenISO(v: ServerRow['agent_last_seen']): string | null {
@@ -55,7 +68,7 @@ function lastSeenISO(v: ServerRow['agent_last_seen']): string | null {
 }
 
 export function isOnline(row: ServerRow): boolean {
-  if (row.connected) return true
+  if (typeof row.connected === 'boolean') return row.connected
   const iso = lastSeenISO(row.agent_last_seen)
   if (!iso) return false
   return Date.now() - new Date(iso).getTime() <= ONLINE_WINDOW_MS

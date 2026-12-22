@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ScrollView, View, Text, ActivityIndicator, Alert } from 'react-native'
+import { ScrollView, View, Text, ActivityIndicator, Alert, RefreshControl } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useServersLatest, useHostTraffic, updateAgent, repairServer, deleteServer } from '@/api/servers'
 import { APIError } from '@/api/client'
-import { isOnline, memPct, firstDiskPct, nullStr, useTelemetrySeries, type TelemetryRange } from '@/api/metrics'
+import { isOnline, memPct, maxDiskArr, maxDiskPct, nullStr, useTelemetrySeries, type TelemetryRange } from '@/api/metrics'
 import { bps, bytes, pct, relTime } from '@/lib/format'
 import { useLiveNet } from '@/api/wallLive'
 import {
@@ -45,7 +45,12 @@ function Row({ label, value, first }: { label: string; value: React.ReactNode; f
       borderTopWidth: first ? 0 : 1, borderTopColor: t.border,
     }}>
       <Text style={{ fontFamily: t.font(), fontSize: 13, color: t.muted }}>{label}</Text>
-      <Text style={{ fontFamily: t.mono(), fontSize: 13, color: t.text }}>{value}</Text>
+      <Text
+        numberOfLines={1}
+        style={{ flexShrink: 1, textAlign: 'right', fontFamily: t.mono(), fontSize: 13, color: t.text }}
+      >
+        {value}
+      </Text>
     </View>
   )
 }
@@ -141,13 +146,13 @@ function Actions({ id, name }: { id: number; name: string }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState<ActionKey | null>(null)
   const [errors, setErrors] = useState<Partial<Record<ActionKey, string>>>({})
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ key: 'update' | 'repair'; msg: string } | null>(null)
   const [repairToken, setRepairToken] = useState<{ token: string; expires: string } | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current) }, [])
 
-  const flashNotice = (msg: string) => {
-    setNotice(msg)
+  const flashNotice = (key: 'update' | 'repair', msg: string) => {
+    setNotice({ key, msg })
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
     noticeTimer.current = setTimeout(() => setNotice(null), 4000)
   }
@@ -173,11 +178,11 @@ function Actions({ id, name }: { id: number; name: string }) {
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Update',
-        onPress: () => { void run('update', async () => { await updateAgent(id); flashNotice('agent update started') }) },
+        onPress: () => { void run('update', async () => { await updateAgent(id); flashNotice('update', 'agent update started') }) },
       },
       {
         text: 'Update (CN mirror)',
-        onPress: () => { void run('update', async () => { await updateAgent(id, true); flashNotice('agent update started (CN mirror)') }) },
+        onPress: () => { void run('update', async () => { await updateAgent(id, true); flashNotice('update', 'agent update started (CN mirror)') }) },
       },
     ])
   }
@@ -235,9 +240,9 @@ function Actions({ id, name }: { id: number; name: string }) {
         onPress={busy ? undefined : confirmUpdate}
         right={spinner('update')}
       />
-      {notice ? (
+      {notice?.key === 'update' ? (
         <Text testID="action-notice" style={{ fontFamily: t.mono(), fontSize: 12, color: t.ok, paddingHorizontal: 14, paddingBottom: 10 }}>
-          {notice}
+          {notice.msg}
         </Text>
       ) : null}
       {errLine('update')}
@@ -272,10 +277,15 @@ function Actions({ id, name }: { id: number; name: string }) {
               testID="copy-token"
               variant="outline"
               icon="copy"
-              onPress={() => { void clipboardSet?.(repairToken.token); flashNotice('token copied') }}
+              onPress={() => { void clipboardSet?.(repairToken.token); flashNotice('repair', 'token copied') }}
             >
               Copy
             </Button>
+          ) : null}
+          {notice?.key === 'repair' ? (
+            <Text testID="repair-notice" style={{ fontFamily: t.mono(), fontSize: 12, color: t.ok }}>
+              {notice.msg}
+            </Text>
           ) : null}
         </View>
       ) : null}
@@ -299,10 +309,24 @@ function Actions({ id, name }: { id: number; name: string }) {
 export default function ServerDetail() {
   const t = useTheme()
   const router = useRouter()
+  const qc = useQueryClient()
   const { id } = useLocalSearchParams<{ id: string }>()
   const serverID = Number(id)
   const live = useLiveNet(serverID)
   const latest = useServersLatest()
+  const [refreshing, setRefreshing] = useState(false)
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        latest.refetch?.(),
+        qc.invalidateQueries({ queryKey: ['telemetry', serverID] }),
+        qc.invalidateQueries({ queryKey: ['host-traffic', serverID] }),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
+  }
   const row = latest.data?.find((s) => s.id === serverID)
 
   if (!row && latest.isLoading) {
@@ -310,6 +334,21 @@ export default function ServerDetail() {
       <View style={{ flex: 1, backgroundColor: t.bg }}>
         <NavBar backLabel="Servers" onBack={() => router.back()} />
         <ActivityIndicator color={t.primary} style={{ marginTop: 32 }} />
+      </View>
+    )
+  }
+  if (!row && latest.isError) {
+    return (
+      <View style={{ flex: 1, backgroundColor: t.bg }}>
+        <NavBar title="Error" backLabel="Servers" onBack={() => router.back()} />
+        <View style={{ alignItems: 'center', gap: 12, padding: 24 }}>
+          <Text style={{ fontFamily: t.font(), fontSize: t.fs.sm, color: t.err }}>
+            Failed to load server details.
+          </Text>
+          <Button variant="outline" icon="refresh-cw" onPress={() => { void latest.refetch?.() }}>
+            Retry
+          </Button>
+        </View>
       </View>
     )
   }
@@ -330,7 +369,7 @@ export default function ServerDetail() {
   const kernel = nullStr(row.agent_kernel)
   const cpuVal = live?.cpu_pct ?? l?.cpu_pct ?? null
   const memVal = live?.mem_pct ?? memPct(l)
-  const diskVal = live?.disks_pct?.[0] ?? firstDiskPct(l?.disks_json)
+  const diskVal = maxDiskArr(live?.disks_pct) ?? maxDiskPct(l?.disks_json)
   const load1 = live?.load_1 ?? l?.load_1
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn
   const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
@@ -357,7 +396,11 @@ export default function ServerDetail() {
         onBack={() => router.back()}
         actions={<IconButton name="square-terminal" size={20} onPress={openConsole} />}
       />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 16 }}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 16 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
+      >
         <View style={{ gap: 9 }}>
           <Text
             numberOfLines={1}
@@ -377,7 +420,7 @@ export default function ServerDetail() {
             <Kpi
               label="CPU"
               value={online ? pct(cpuVal) : EM_DASH}
-              tone={barKind(cpuVal) || undefined}
+              tone={online ? (barKind(cpuVal) || undefined) : undefined}
               channel="cpu"
               progress={online ? cpuVal : null}
             />
@@ -386,7 +429,7 @@ export default function ServerDetail() {
             <Kpi
               label="Memory"
               value={online ? pct(memVal) : EM_DASH}
-              tone={barKind(memVal) || undefined}
+              tone={online ? (barKind(memVal) || undefined) : undefined}
               channel="mem"
               progress={online ? memVal : null}
             />
@@ -395,7 +438,7 @@ export default function ServerDetail() {
             <Kpi
               label="Disk"
               value={online ? pct(diskVal) : EM_DASH}
-              tone={barKind(diskVal) || undefined}
+              tone={online ? (barKind(diskVal) || undefined) : undefined}
               channel="disk"
               progress={online ? diskVal : null}
             />
@@ -428,8 +471,10 @@ export default function ServerDetail() {
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
                     <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: active ? t.ok : t.fgDim }} />
-                    <Text style={{ fontFamily: t.mono(600), fontSize: 12.5, color: t.text }}>{nic.name}</Text>
-                    <View style={{ marginLeft: 'auto', flexDirection: 'row', gap: 10 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: t.mono(600), fontSize: 12.5, color: t.text }}>
+                      {nic.name}
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
                       <Text style={{ fontFamily: t.mono(500), fontSize: 12, color: t.metricRx }}>↓ {bps(nic.rx_bps)}</Text>
                       <Text style={{ fontFamily: t.mono(500), fontSize: 12, color: t.metricTx }}>↑ {bps(nic.tx_bps)}</Text>
                     </View>

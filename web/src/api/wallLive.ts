@@ -70,6 +70,7 @@ export function useWallLiveConnection(): void {
       }
       ws.onclose = () => {
         setConnected(false)
+        useWallLiveStore.setState({ live: {} })
         if (!closed) {
           timer = setTimeout(connect, backoffMs)
           backoffMs = Math.min(backoffMs * 2, 15_000)

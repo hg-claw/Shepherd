@@ -60,33 +60,29 @@ func DefaultSyncer(
 	enabled func() bool,
 ) *NodeSyncer {
 	s := defaultPlugin.Syncer()
-	defaultPlugin.syncMu.Lock()
-	s.DB = db
-	s.HubSend = sendFn
-	s.Enabled = enabled
-	defaultPlugin.syncMu.Unlock()
+	s.Configure(db, sendFn, enabled)
 	return s
 }
 
-// OnEnable triggers an immediate sync from zstaticcdn.com so the target
-// catalog is populated right away. A transient upstream fetch failure is
-// logged but does not block enabling the plugin — the periodic NodeSyncer
-// and the manual Sync button will retry.
-func (p *Plugin) OnEnable(ctx context.Context, deps plugins.Deps) error {
+// OnEnable triggers an asynchronous initial sync from zstaticcdn.com so
+// enabling the plugin or booting the server is never blocked by slow upstream
+// DNS/HTTP. Transient failures are logged and retried periodically.
+func (p *Plugin) OnEnable(_ context.Context, deps plugins.Deps) error {
 	p.syncMu.Lock()
 	if p.syncer == nil {
 		p.syncer = &NodeSyncer{}
 	}
-	p.syncer.DB = deps.DB
-	p.syncer.HubSend = deps.HubSend
+	p.syncer.Configure(deps.DB, deps.HubSend, p.syncer.Enabled)
 	s := p.syncer
 	p.syncMu.Unlock()
 
-	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	if _, err := s.SyncNow(syncCtx); err != nil {
-		log.Printf("netquality OnEnable: initial zstaticcdn sync failed (will retry periodically): %v", err)
-	}
+	go func() {
+		syncCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if _, err := s.SyncNow(syncCtx); err != nil {
+			log.Printf("netquality OnEnable: initial zstaticcdn sync failed (will retry periodically): %v", err)
+		}
+	}()
 	return nil
 }
 

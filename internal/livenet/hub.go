@@ -5,6 +5,7 @@ package livenet
 
 import (
 	"sync"
+	"time"
 
 	"github.com/hg-claw/Shepherd/internal/agentapi"
 )
@@ -25,8 +26,9 @@ type Conn interface {
 }
 
 type serverState struct {
-	ring     []agentapi.LiveNetSample
-	watchers map[Conn]struct{}
+	ring       []agentapi.LiveNetSample
+	receivedAt time.Time
+	watchers   map[Conn]struct{}
 }
 
 // Hub fans out live samples to browser watchers, per server. Safe for
@@ -60,6 +62,7 @@ func (h *Hub) Publish(serverID int64, s agentapi.LiveNetSample) {
 	if len(st.ring) > ringSize {
 		st.ring = st.ring[len(st.ring)-ringSize:]
 	}
+	st.receivedAt = time.Now().UTC()
 	watchers := make([]Conn, 0, len(st.watchers))
 	for c := range st.watchers {
 		watchers = append(watchers, c)
@@ -117,13 +120,34 @@ func (h *Hub) Subscribe(serverID int64, c Conn) func() {
 
 // Latest returns the most recent in-memory live sample for serverID, if any.
 func (h *Hub) Latest(serverID int64) (agentapi.LiveNetSample, bool) {
+	s, _, ok := h.LatestWithTime(serverID)
+	return s, ok
+}
+
+// LatestWithTime returns the most recent in-memory live sample along with the
+// server-side receipt timestamp (immune to agent clock skew).
+func (h *Hub) LatestWithTime(serverID int64) (agentapi.LiveNetSample, time.Time, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := h.servers[serverID]
 	if st == nil || len(st.ring) == 0 {
-		return agentapi.LiveNetSample{}, false
+		return agentapi.LiveNetSample{}, time.Time{}, false
 	}
-	return st.ring[len(st.ring)-1], true
+	return st.ring[len(st.ring)-1], st.receivedAt, true
+}
+
+// Clear drops cached ring samples for serverID (e.g. on agent disconnect or
+// server deletion) so reconnecting browsers never see stale offline telemetry.
+func (h *Hub) Clear(serverID int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if st := h.servers[serverID]; st != nil {
+		st.ring = nil
+		st.receivedAt = time.Time{}
+		if len(st.watchers) == 0 {
+			delete(h.servers, serverID)
+		}
+	}
 }
 
 // remove deregisters a watcher (idempotent).

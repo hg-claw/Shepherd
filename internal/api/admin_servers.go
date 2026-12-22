@@ -66,12 +66,13 @@ func (a *ServersAPI) List(w http.ResponseWriter, r *http.Request) {
 	out := make([]wrapped, 0, len(servers))
 	for _, s := range servers {
 		pt := latestByID[s.ID]
-		if a.LiveNet != nil {
-			if liveSample, ok := a.LiveNet.Latest(s.ID); ok && time.Since(liveSample.TS) <= 90*time.Second {
+		connected := a.hubIsOnline(s.ID)
+		if a.LiveNet != nil && connected {
+			if liveSample, recvAt, ok := a.LiveNet.LatestWithTime(s.ID); ok && time.Since(recvAt) <= 90*time.Second {
 				pt = overlayAdminLive(pt, liveSample)
 			}
 		}
-		out = append(out, wrapped{Server: s, Latest: pt, Connected: a.hubIsOnline(s.ID)})
+		out = append(out, wrapped{Server: s, Latest: pt, Connected: connected})
 	}
 	writeJSON(w, 200, out)
 }

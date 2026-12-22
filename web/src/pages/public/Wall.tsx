@@ -20,18 +20,23 @@ import { Seg } from '@/components/Seg'
 import { OnlineDot } from '@/components/OnlineDot'
 import { CountryFlag } from '@/components/CountryFlag'
 import { MetricBar } from '@/components/MetricBar'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 
 const WALL_VIEW_KEY = 'shep_wall_view'
 
 type SortKey = 'default' | 'cpu' | 'mem' | 'disk' | 'rx' | 'tx' | 'traffic' | 'latency' | 'load'
 
-const ISP_LABELS: Record<NetqualityISPSummary['isp'], string> = {
-  telecom: '电信',
-  unicom: '联通',
-  mobile: '移动',
-  overseas: '海外',
+const ISP_FALLBACK: Record<NetqualityISPSummary['isp'], string> = {
+  telecom: 'Telecom',
+  unicom: 'Unicom',
+  mobile: 'Mobile',
+  overseas: 'Overseas',
+}
+
+function maxDiskPct(disks?: number[]): number | null {
+  if (!disks || disks.length === 0) return null
+  return Math.max(...disks)
 }
 
 function avgLatency(s: PublicCard): number | null {
@@ -74,6 +79,8 @@ export default function Wall() {
   const servers = usePublicServers()
   useWallLiveConnection()
   const live = useWallLiveStore((s) => s.live)
+  const wsConnected = useWallLiveStore((s) => s.connected)
+  const isLive = wsConnected !== false
 
   const [view, setView] = useState<'list' | 'grid'>(() => {
     try {
@@ -125,7 +132,7 @@ export default function Wall() {
         case 'mem':
           return (live[b.id]?.mem_pct ?? b.latest?.mem_pct ?? -1) - (live[a.id]?.mem_pct ?? a.latest?.mem_pct ?? -1)
         case 'disk':
-          return (live[b.id]?.disks_pct?.[0] ?? b.latest?.disks_pct?.[0] ?? -1) - (live[a.id]?.disks_pct?.[0] ?? a.latest?.disks_pct?.[0] ?? -1)
+          return (maxDiskPct(live[b.id]?.disks_pct ?? b.latest?.disks_pct) ?? -1) - (maxDiskPct(live[a.id]?.disks_pct ?? a.latest?.disks_pct) ?? -1)
         case 'rx': {
           const arx = live[a.id]?.rx_bps ?? a.latest?.net_rx_bps ?? 0
           const brx = live[b.id]?.rx_bps ?? b.latest?.net_rx_bps ?? 0
@@ -167,6 +174,8 @@ export default function Wall() {
 
   const sumTrafficRx = list.reduce((a, s) => a + (s.traffic_rx_bytes ?? 0), 0)
   const sumTrafficTx = list.reduce((a, s) => a + (s.traffic_tx_bytes ?? 0), 0)
+
+  const totalGroups = new Set(list.map((s) => s.group || '')).size
 
   // Group filtered servers by s.group
   const groups = new Map<string, PublicCard[]>()
@@ -257,10 +266,12 @@ export default function Wall() {
 
           <div className="flex items-center justify-between pt-2 border-t text-2xs font-mono text-muted-foreground">
             <span>
-              {countryStats.length} {t('wall.hero.regions', 'regions')} · {orderedGroups.length}{' '}
+              {countryStats.length} {t('wall.hero.regions', 'regions')} · {totalGroups}{' '}
               {t('wall.hero.groups', 'groups')}
             </span>
-            <span className="text-ok">LIVE</span>
+            <span className={isLive ? 'text-ok' : 'text-muted-foreground'}>
+              {isLive ? 'LIVE' : '30s'}
+            </span>
           </div>
         </div>
 
@@ -418,6 +429,9 @@ export default function Wall() {
           <DialogTitle className="sr-only">
             {selectedServer?.alias ?? t('wall.title', 'Server status')}
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            {t('wall.detail_desc', 'Real-time and historical server telemetry')}
+          </DialogDescription>
           {selectedServer && <PublicServerDetailView card={selectedServer} mode="modal" />}
         </DialogContent>
       </Dialog>
@@ -436,6 +450,8 @@ function NetworkHeroPanel({
 }) {
   const { t } = useTranslation()
   const live = useWallLiveStore((s) => s.live)
+  const wsConnected = useWallLiveStore((s) => s.connected)
+  const isLive = wsConnected !== false
   const rx = online.reduce((a, s) => a + (live[s.id]?.rx_bps ?? s.latest?.net_rx_bps ?? 0), 0)
   const tx = online.reduce((a, s) => a + (live[s.id]?.tx_bps ?? s.latest?.net_tx_bps ?? 0), 0)
 
@@ -514,14 +530,14 @@ function NetworkHeroPanel({
           <span className="flex items-center gap-2.5 truncate">
             {ispAvg.map((x) => (
               <span key={x.isp}>
-                {ISP_LABELS[x.isp]} <b className="text-foreground">{x.ms}ms</b>
+                {t(`netquality.isp.${x.isp}`, ISP_FALLBACK[x.isp])} <b className="text-foreground">{x.ms}ms</b>
               </span>
             ))}
           </span>
         ) : (
           <span>{t('wall.stat.realtime', 'Realtime')} · {t('wall.stat.traffic', 'Traffic')}</span>
         )}
-        <span className="text-fg-dim shrink-0">2s</span>
+        <span className="text-fg-dim shrink-0">{isLive ? '2s' : '30s'}</span>
       </div>
     </div>
   )
@@ -564,7 +580,7 @@ function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: 
   const live = useLiveNet(s.id)
   const cpuPct = live?.cpu_pct ?? s.latest?.cpu_pct
   const memPct = live?.mem_pct ?? s.latest?.mem_pct
-  const diskPct = live?.disks_pct?.[0] ?? s.latest?.disks_pct?.[0]
+  const diskPct = maxDiskPct(live?.disks_pct ?? s.latest?.disks_pct)
   const load1 = live?.load_1 ?? s.latest?.load_1
   const netIfaces = live?.net_ifaces ?? s.latest?.net_ifaces ?? []
 
@@ -629,13 +645,16 @@ function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: 
         {s.online ? (
           netIfaces.length > 1 ? (
             <div className="flex flex-col gap-0.5 font-mono tabular-nums text-2xs whitespace-nowrap">
-              {netIfaces.map((nic) => (
+              {netIfaces.slice(0, 3).map((nic) => (
                 <div key={nic.name} className="flex items-center gap-1.5">
                   <span className="text-muted-foreground">{nic.name}</span>
                   <span className="text-metric-rx">↓ {bps(nic.rx_bps)}</span>
                   <span className="text-metric-tx">↑ {bps(nic.tx_bps)}</span>
                 </div>
               ))}
+              {netIfaces.length > 3 && (
+                <span className="text-fg-dim">+{netIfaces.length - 3} NICs</span>
+              )}
             </div>
           ) : (
             <div className="flex flex-col gap-[1px] font-mono tabular-nums text-2xs whitespace-nowrap">
@@ -684,7 +703,7 @@ function WallServerCard({
   const cpuPct = live?.cpu_pct ?? l?.cpu_pct ?? 0
   const memPct = live?.mem_pct ?? l?.mem_pct ?? 0
   const disksPct = live?.disks_pct ?? l?.disks_pct ?? []
-  const diskPct = disksPct[0] ?? 0
+  const diskPct = maxDiskPct(disksPct) ?? 0
   const load1 = live?.load_1 ?? l?.load_1 ?? 0
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn ?? 0
   const netIfaces = live?.net_ifaces ?? l?.net_ifaces ?? []
@@ -768,7 +787,7 @@ function WallServerCard({
             </div>
             {netIfaces.length > 1 && (
               <div className="pt-1.5 border-t border-border/50 space-y-1">
-                {netIfaces.map((nic) => (
+                {netIfaces.slice(0, 3).map((nic) => (
                   <div key={nic.name} className="flex items-center justify-between gap-2 text-2xs">
                     <span className="text-muted-foreground truncate">{nic.name}</span>
                     <span className="flex items-center gap-2 shrink-0">
@@ -777,6 +796,9 @@ function WallServerCard({
                     </span>
                   </div>
                 ))}
+                {netIfaces.length > 3 && (
+                  <div className="text-2xs text-fg-dim">+{netIfaces.length - 3} NICs</div>
+                )}
               </div>
             )}
           </div>
@@ -832,14 +854,18 @@ function WallServerCard({
             ) : (
               <span className="text-fg-dim">{t('wall.ungrouped', 'Ungrouped')}</span>
             )}
-            <span className="text-muted-foreground">
-              load {load1.toFixed(2)}
-            </span>
+            {lat != null && (
+              <span className="text-muted-foreground">
+                load {load1.toFixed(2)} · TCP {tcpConn}
+              </span>
+            )}
           </div>
         </>
       ) : (
         <div className="py-5 text-center font-mono text-2xs text-fg-dim">
-          {t('wall.offline', 'offline')}
+          {s.online
+            ? t('public_detail.waiting_telemetry', 'Waiting for telemetry…')
+            : t('wall.offline', 'offline')}
         </div>
       )}
     </div>

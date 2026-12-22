@@ -175,8 +175,8 @@ func (a *PublicAPI) Servers_ListPublic(w http.ResponseWriter, r *http.Request) {
 		if pt := latestByID[s.ID]; pt != nil {
 			card.Latest = renderLatest(pt)
 		}
-		if a.LiveNet != nil {
-			if liveSample, ok := a.LiveNet.Latest(s.ID); ok && time.Since(liveSample.TS) <= threshold {
+		if a.LiveNet != nil && card.Online {
+			if liveSample, recvAt, ok := a.LiveNet.LatestWithTime(s.ID); ok && time.Since(recvAt) <= threshold {
 				card.Latest = overlayPublicLive(card.Latest, liveSample)
 			}
 		}
@@ -229,7 +229,12 @@ func (a *PublicAPI) NetqualityHistoryHandler(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, 200, []any{})
 		return
 	}
-	writeJSON(w, 200, a.NetqualityHistory(r.Context(), id, rng))
+	rows := a.NetqualityHistory(r.Context(), id, rng)
+	if rows == nil {
+		writeJSON(w, 200, []any{})
+		return
+	}
+	writeJSON(w, 200, rows)
 }
 
 func renderLatest(p *telemetrysvc.Point) *latest {
@@ -447,7 +452,7 @@ func (a *PublicAPI) LiveNetWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		detaches = append(detaches, a.LiveNet.Subscribe(s.ID, &taggingConn{serverID: s.ID, inner: shared}))
-		if latestSample, ok := a.LiveNet.Latest(s.ID); ok {
+		if latestSample, recvAt, ok := a.LiveNet.LatestWithTime(s.ID); ok && time.Since(recvAt) <= 90*time.Second {
 			_ = shared.WriteJSON(makeWallLiveFrame(s.ID, latestSample))
 		}
 	}
@@ -456,11 +461,7 @@ func (a *PublicAPI) LiveNetWS(w http.ResponseWriter, r *http.Request) {
 			d()
 		}
 	}()
-	for {
-		if _, _, err := conn.ReadMessage(); err != nil {
-			return
-		}
-	}
+	runLiveWSReadLoop(conn, shared)
 }
 
 func (a *PublicAPI) AgentStatus(w http.ResponseWriter, r *http.Request) {

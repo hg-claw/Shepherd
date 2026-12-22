@@ -68,7 +68,10 @@ func (c *Collector) sample() (agentapi.Telemetry, bool) {
 	if err != nil {
 		return agentapi.Telemetry{}, false
 	}
-	la, _ := load.Avg()
+	var load1, load5, load15 float64
+	if la, err := load.Avg(); err == nil && la != nil {
+		load1, load5, load15 = la.Load1, la.Load5, la.Load15
+	}
 	disks, _ := Disks()
 	rx, tx, rxBytes, txBytes, netOK := c.netMeter.Sample()
 	if !netOK {
@@ -81,9 +84,9 @@ func (c *Collector) sample() (agentapi.Telemetry, bool) {
 		CPUPct:     cpuPcts[0],
 		MemUsed:    int64(v.Used),
 		MemTotal:   int64(v.Total),
-		Load1:      la.Load1,
-		Load5:      la.Load5,
-		Load15:     la.Load15,
+		Load1:      load1,
+		Load5:      load5,
+		Load15:     load15,
 		NetRxBps:   rx,
 		NetTxBps:   tx,
 		NetRxBytes: rxBytes,

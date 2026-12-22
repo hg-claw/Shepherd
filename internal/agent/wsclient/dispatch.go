@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/hg-claw/Shepherd/internal/agent/filehandler"
@@ -143,12 +144,22 @@ func (c *Client) dispatchBinary(buf []byte, fh *filehandler.Handler) {
 	}
 }
 
+const agentWSReadWait = 90 * time.Second
+
 func (c *Client) readPump(ctx context.Context, conn *websocket.Conn, fh *filehandler.Handler) error {
+	_ = conn.SetReadDeadline(time.Now().Add(agentWSReadWait))
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(agentWSReadWait))
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
 	for {
 		mt, data, err := conn.ReadMessage()
 		if err != nil {
 			return err
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(agentWSReadWait))
 		switch mt {
 		case websocket.TextMessage:
 			var env agentapi.Envelope

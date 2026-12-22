@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { Text, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
 import { Stack, useRouter } from 'expo-router'
+import { QueryClientContext } from '@tanstack/react-query'
 import { createNetqualityTarget, type NetqualityISP } from '@/api/netquality'
 import { useTheme } from '@/theme'
 import { Screen } from '@/components/Screen'
@@ -17,6 +18,7 @@ const ISP_OPTIONS: { value: NetqualityISP; label: string }[] = [
 export default function NetqualityTargetNewScreen() {
   const router = useRouter()
   const t = useTheme()
+  const qc = useContext(QueryClientContext)
   const [isp, setISP] = useState<NetqualityISP>('telecom')
   const [region, setRegion] = useState('')
   const [label, setLabel] = useState('')
@@ -37,6 +39,7 @@ export default function NetqualityTargetNewScreen() {
         label: label.trim(),
         host: host.trim(),
       })
+      await qc?.invalidateQueries({ queryKey: ['netquality-targets'] })
       router.back()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'create failed')

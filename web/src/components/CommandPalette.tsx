@@ -14,7 +14,7 @@ import {
   Globe,
   ScrollText,
 } from 'lucide-react'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { CountryFlag } from '@/components/CountryFlag'
 import { openConsole } from '@/api/console'
 import { useConsoleTabs } from '@/store/consoleTabs'
@@ -85,7 +85,9 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
 
   const items = useMemo<CmdItem[]>(() => {
     const q = query.trim().toLowerCase()
-    const out: CmdItem[] = []
+    const hostItems: CmdItem[] = []
+    const pluginItems: CmdItem[] = []
+    const navItems: CmdItem[] = []
 
     for (const s of servers) {
       const host = s.ssh_host?.String ?? ''
@@ -95,7 +97,7 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
         (s.agent_last_seen?.Valid
           ? Date.now() - new Date(s.agent_last_seen.Time).getTime() <= 90_000
           : false)
-      out.push({
+      hostItems.push({
         id: `host-${s.id}`,
         group: 'host',
         label: s.name,
@@ -112,7 +114,7 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
 
     for (const p of plugins.filter((pl) => pl.enabled)) {
       if (q && !p.meta.name.toLowerCase().includes(q) && !p.id.toLowerCase().includes(q)) continue
-      out.push({
+      pluginItems.push({
         id: `plugin-${p.id}`,
         group: 'plugin',
         label: p.meta.name,
@@ -138,7 +140,7 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
     ]
     for (const n of navs) {
       if (q && !n.label.toLowerCase().includes(q) && !n.to.toLowerCase().includes(q)) continue
-      out.push({
+      navItems.push({
         id: n.id,
         group: 'nav',
         label: n.label,
@@ -152,7 +154,12 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
       })
     }
 
-    return out.slice(0, 14)
+    // Reserve slots per group when browsing so large fleets never crowd out
+    // plugins and navigation shortcuts.
+    if (!q) {
+      return [...hostItems.slice(0, 6), ...pluginItems.slice(0, 4), ...navItems.slice(0, 6)]
+    }
+    return [...hostItems.slice(0, 8), ...pluginItems.slice(0, 4), ...navItems.slice(0, 6)].slice(0, 16)
   }, [query, servers, plugins, navigate, onOpenChange, t])
 
   const clampedIdx = Math.min(activeIdx, Math.max(0, items.length - 1))
@@ -174,7 +181,10 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="p-0 gap-0 max-w-lg overflow-hidden">
         <DialogTitle className="sr-only">{t('cmdk.title', 'Command palette')}</DialogTitle>
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b">
+        <DialogDescription className="sr-only">
+          {t('cmdk.placeholder', 'Search hosts, plugins, or pages…')}
+        </DialogDescription>
+        <div className="flex items-center gap-2.5 pl-3.5 pr-11 py-2.5 border-b">
           <Search className="h-4 w-4 text-muted-foreground shrink-0" />
           <input
             autoFocus
@@ -232,7 +242,7 @@ export function CommandPalette({ open, onOpenChange, servers, plugins }: Command
                     </span>
                   )}
                   <div className="ml-auto flex items-center gap-1.5 shrink-0">
-                    {srv && (
+                    {srv && item.online && (
                       <button
                         type="button"
                         onClick={(e) => {

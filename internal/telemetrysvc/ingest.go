@@ -79,7 +79,7 @@ func (i *Ingest) recentlyRecordedLive(serverID int64, now time.Time, interval ti
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	prev := i.lastRecorded[serverID]
-	return !prev.IsZero() && now.Sub(prev) < interval/2
+	return !prev.IsZero() && now.Sub(prev) < interval+5*time.Second
 }
 
 // HandleFrame is the FrameHandler injected into AgentAPI. It dispatches by envelope type.

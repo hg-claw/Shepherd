@@ -100,9 +100,13 @@ func (c *Client) Run(ctx context.Context) error {
 				continue
 			}
 		}
+		started := time.Now()
 		err := c.dialAndRun(ctx)
 		if errors.Is(err, ErrPermanent) {
 			return err
+		}
+		if time.Since(started) >= 10*time.Second {
+			backoff = time.Second
 		}
 		log.Printf("ws session ended: %v; reconnecting in %s", err, backoff)
 		if !sleep(ctx, backoff) {

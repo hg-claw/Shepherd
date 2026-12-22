@@ -46,13 +46,15 @@ export function TopList({ title, items, linkBase }: Props) {
             <span className="font-mono text-sm flex-1 min-w-0 truncate text-foreground">
               {item.name}
             </span>
-            <Sparkline
-              values={item.sparkData}
-              width={64}
-              height={20}
-              className="text-primary shrink-0"
-              ariaLabel={`${item.name} sparkline`}
-            />
+            {item.sparkData.length >= 2 && (
+              <Sparkline
+                values={item.sparkData}
+                width={64}
+                height={20}
+                className="text-primary shrink-0"
+                ariaLabel={`${item.name} sparkline`}
+              />
+            )}
             <span className="font-mono tabular-nums text-sm font-medium min-w-[48px] text-right shrink-0">
               {item.value}
             </span>

@@ -2,17 +2,17 @@ import { memo, useCallback, useMemo, useState } from 'react'
 import { SectionList, ScrollView, View, Text, Pressable, RefreshControl, ActivityIndicator } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useServers, useServersLatest, type ServerRow } from '@/api/servers'
-import { isOnline, memPct, firstDiskPct, nullStr } from '@/api/metrics'
+import { isOnline, memPct, maxDiskArr, maxDiskPct, nullStr } from '@/api/metrics'
 import { bps, cmpStr } from '@/lib/format'
 import { useWallLiveStore, useLiveNet } from '@/api/wallLive'
 import {
-  Header, Kpi, Card, MetricBar, Pill, OnlineDot, Cc, Icon, IconButton, Empty, Input, Segmented, statusOf,
+  Header, Kpi, Card, MetricBar, Pill, OnlineDot, Cc, Icon, IconButton, Empty, Input, Segmented, Button, statusOf,
 } from '@/components/ds'
 import { useTheme, useThemeMode } from '@/theme'
 
 const aliasOf = (r: ServerRow) => nullStr(r.public_alias) || r.name
 const alertingScore = (l: ServerRow['latest']) =>
-  Math.max(l?.cpu_pct ?? 0, memPct(l) ?? 0, firstDiskPct(l?.disks_json) ?? 0)
+  Math.max(l?.cpu_pct ?? 0, memPct(l) ?? 0, maxDiskPct(l?.disks_json) ?? 0)
 
 type StatusFilter = 'all' | 'online' | 'warn' | 'offline'
 // "warn" mirrors the Alerting KPI / statusOf warn threshold (any gauge ≥ 80).
@@ -65,7 +65,7 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
   const arch = nullStr(row.agent_arch)
   const cpuVal = live?.cpu_pct ?? l?.cpu_pct ?? null
   const memVal = live?.mem_pct ?? memPct(l)
-  const diskVal = live?.disks_pct?.[0] ?? firstDiskPct(l?.disks_json)
+  const diskVal = maxDiskArr(live?.disks_pct) ?? maxDiskPct(l?.disks_json)
   const load1 = live?.load_1 ?? l?.load_1
   const tcpConn = live?.tcp_conn ?? l?.tcp_conn
   const rx = live?.rx_bps ?? l?.net_rx_bps ?? 0
@@ -115,7 +115,7 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
           </View>
           {netIfaces.length > 1 ? (
             <View style={{ marginTop: 7, paddingTop: 7, borderTopWidth: 1, borderTopColor: t.border, gap: 4 }}>
-              {netIfaces.map((nic) => (
+              {netIfaces.slice(0, 3).map((nic) => (
                 <View key={nic.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <Text numberOfLines={1} style={{ flex: 1, fontFamily: t.mono(), fontSize: 11, color: t.muted }}>
                     {nic.name}
@@ -124,6 +124,11 @@ const HostCard = memo(function HostCard({ row, onOpen }: { row: ServerRow; onOpe
                   <Text style={{ fontFamily: t.mono(), fontSize: 11, color: t.metricTx }}>↑ {bps(nic.tx_bps)}</Text>
                 </View>
               ))}
+              {netIfaces.length > 3 ? (
+                <Text style={{ fontFamily: t.mono(), fontSize: 10.5, color: t.fgDim }}>
+                  {`+${netIfaces.length - 3} more`}
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </>
@@ -245,6 +250,8 @@ export default function Home() {
         <SectionList<ServerRow, Section>
           style={{ flex: 1 }}
           contentContainerStyle={{ padding: 16, paddingBottom: 92 }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
           sections={sections}
           keyExtractor={(r) => String(r.id)}
@@ -303,8 +310,16 @@ export default function Home() {
             </View>
           }
           ListEmptyComponent={
-            <View style={{ marginTop: 16 }}>
+            <View style={{ marginTop: 16, alignItems: 'center', gap: 10 }}>
               <Empty>{total === 0 ? 'No servers.' : 'No matches.'}</Empty>
+              {total > 0 && (query !== '' || statusFilter !== 'all') ? (
+                <Button
+                  variant="outline"
+                  onPress={() => { setQuery(''); setStatusFilter('all') }}
+                >
+                  Clear filters
+                </Button>
+              ) : null}
             </View>
           }
         />

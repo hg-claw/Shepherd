@@ -14,7 +14,7 @@ import { nullStr } from '@/api/metrics'
 import { cmpStr, relTime } from '@/lib/format'
 import { useTheme } from '@/theme'
 import { Screen } from '@/components/Screen'
-import { NavBar, Card, CardHead, Pill, Switch, Segmented, Button, Empty, Input, type PillKind } from '@/components/ds'
+import { NavBar, Card, CardHead, Pill, Switch, Segmented, Button, Empty, Input, Icon, type PillKind } from '@/components/ds'
 
 // ── ISP grouping (matches web's TargetsTab / ResultsTab order + Chinese labels) ─
 const ISP_ORDER: NetqualityISP[] = ['telecom', 'unicom', 'mobile', 'overseas']
@@ -195,8 +195,11 @@ function HostsSection() {
     return list
   }, [serversQ.data])
 
-  const refreshing = serversQ.isRefetching || cfgQ.isRefetching
-  const onRefresh = () => { void serversQ.refetch(); void cfgQ.refetch() }
+  const [refreshing, setRefreshing] = useState(false)
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try { await Promise.all([serversQ.refetch(), cfgQ.refetch()]) } finally { setRefreshing(false) }
+  }
 
   const run = async (sid: number, fn: () => Promise<unknown>) => {
     if (busy != null) return
@@ -311,8 +314,13 @@ function TargetsSection() {
   const syncStatusQ = useNetqualitySyncStatus()
   const [busy, setBusy] = useState<number | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [filter, setFilter] = useState<TargetFilter>('all')
   const [search, setSearch] = useState('')
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try { await Promise.all([targetsQ.refetch(), syncStatusQ.refetch()]) } finally { setRefreshing(false) }
+  }
 
   const allTargets = useMemo(() => targetsQ.data ?? [], [targetsQ.data])
 
@@ -416,10 +424,12 @@ function TargetsSection() {
     <ScrollView
       style={{ flex: 1 }}
       contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 14 }}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       refreshControl={
         <RefreshControl
-          refreshing={targetsQ.isRefetching}
-          onRefresh={() => { void targetsQ.refetch(); void syncStatusQ.refetch() }}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
           tintColor={t.primary}
         />
       }
@@ -463,15 +473,27 @@ function TargetsSection() {
 
       {allTargets.length > 0 ? (
         <View style={{ gap: 10 }}>
-          <Input
-            testID="target-search"
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search region, label, or host"
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={{ height: 36, fontSize: t.fs.sm }}
-          />
+          <View style={{ justifyContent: 'center' }}>
+            <Input
+              testID="target-search"
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search region, label, or host"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{ height: 36, fontSize: t.fs.sm, paddingRight: 36 }}
+            />
+            {search !== '' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                onPress={() => setSearch('')}
+                style={{ position: 'absolute', right: 0, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Icon name="x" size={14} color={t.muted} />
+              </Pressable>
+            ) : null}
+          </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -16 }} contentContainerStyle={{ paddingHorizontal: 16 }}>
             <Segmented<TargetFilter>
               value={filter}
@@ -565,7 +587,11 @@ function ResultsSection() {
     return m
   }, [latestQ.data])
 
-  const onRefresh = () => { void cfgQ.refetch(); void latestQ.refetch() }
+  const [refreshing, setRefreshing] = useState(false)
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try { await Promise.all([cfgQ.refetch(), latestQ.refetch()]) } finally { setRefreshing(false) }
+  }
 
   if (cfgQ.isLoading) {
     return <ActivityIndicator testID="results-loading" color={t.primary} style={{ marginTop: 32 }} />
@@ -582,7 +608,7 @@ function ResultsSection() {
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 16, paddingBottom: 44, gap: 16 }}
         refreshControl={
-          <RefreshControl refreshing={cfgQ.isRefetching || latestQ.isRefetching} onRefresh={onRefresh} tintColor={t.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />
         }
       >
         {latestQ.isLoading ? (

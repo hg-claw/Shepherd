@@ -33,7 +33,7 @@ import { OnlineDot } from '@/components/OnlineDot'
 import { CountryFlag } from '@/components/CountryFlag'
 import { Seg } from '@/components/Seg'
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog'
 import { pct } from '@/lib/bytes'
 import { relativeTime } from '@/lib/time'
@@ -263,8 +263,11 @@ export default function ServerList() {
     }
   }
 
+  const visibleSelectedIds = servers.filter((s) => selected.has(s.id)).map((s) => s.id)
+  const allVisibleSelected = servers.length > 0 && visibleSelectedIds.length === servers.length
+
   const handleBatchUpdate = async () => {
-    const ids = Array.from(selected)
+    const ids = visibleSelectedIds
     if (ids.length === 0) return
     try {
       const res = await batchUpdate.mutateAsync({ server_ids: ids, cn: batchCN })
@@ -272,12 +275,16 @@ export default function ServerList() {
       if (failed.length === 0) {
         toast('success', t('server.batch_update_started', 'Started update for {{n}} agents', { n: ids.length }))
       } else {
-        toast('success', t('server.batch_update_partial', 'Started {{ok}} updates; {{fail}} failed', {
+        toast('error', t('server.batch_update_partial', 'Started {{ok}} updates; {{fail}} failed', {
           ok: ids.length - failed.length,
           fail: failed.length,
         }))
       }
-      setSelected(new Set())
+      setSelected((prev) => {
+        const next = new Set(prev)
+        for (const id of ids) next.delete(id)
+        return next
+      })
     } catch (err: any) {
       toast('error', err?.message ?? t('common.error'))
     }
@@ -293,11 +300,15 @@ export default function ServerList() {
   }
 
   const toggleSelectAll = () => {
-    if (selected.size === servers.length) {
-      setSelected(new Set())
-    } else {
-      setSelected(new Set(servers.map((s) => s.id)))
-    }
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (allVisibleSelected) {
+        for (const s of servers) next.delete(s.id)
+      } else {
+        for (const s of servers) next.add(s.id)
+      }
+      return next
+    })
   }
 
   return (
@@ -343,13 +354,13 @@ export default function ServerList() {
         <StatCard
           label={t('hosts.kpi.cpu', 'Avg CPU')}
           value={`${avgCpu.toFixed(1)}%`}
-          sub={t('range.24h', '24h')}
+          sub={t('wall.stat.realtime', 'Live')}
           icon={Cpu}
         />
         <StatCard
           label={t('hosts.kpi.mem', 'Avg memory')}
           value={`${avgMem.toFixed(1)}%`}
-          sub={t('range.24h', '24h')}
+          sub={t('wall.stat.realtime', 'Live')}
           icon={MemoryStick}
         />
         <StatCard
@@ -390,11 +401,11 @@ export default function ServerList() {
         ))}
       </div>
 
-      {/* Batch action toolbar — only visible when servers are selected */}
-      {selected.size > 0 && (
-        <div className="flex items-center gap-3 rounded-lg border bg-accent/30 px-4 py-2.5">
+      {/* Batch action toolbar — only visible when filtered servers are selected */}
+      {visibleSelectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-accent/30 px-4 py-2.5">
           <span className="text-sm font-medium">
-            {t('server.selected_count', '{{n}} selected', { n: selected.size })}
+            {t('server.selected_count', '{{n}} selected', { n: visibleSelectedIds.length })}
           </span>
           <Button
             size="xs"
@@ -406,7 +417,7 @@ export default function ServerList() {
             <ArrowUpCircle className="h-3.5 w-3.5 mr-1" />
             {batchUpdate.isPending
               ? t('server.updating', 'Updating…')
-              : t('server.batch_update_agents', 'Update {{n}} agents', { n: selected.size })}
+              : t('server.batch_update_agents', 'Update {{n}} agents', { n: visibleSelectedIds.length })}
           </Button>
           <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer select-none">
             <input type="checkbox" checked={batchCN} onChange={(e) => setBatchCN(e.target.checked)} />
@@ -464,7 +475,7 @@ export default function ServerList() {
                 <input
                   type="checkbox"
                   aria-label={t('server.select_all', 'Select all')}
-                  checked={servers.length > 0 && selected.size === servers.length}
+                  checked={allVisibleSelected}
                   onChange={toggleSelectAll}
                   className="h-3.5 w-3.5 cursor-pointer"
                 />
@@ -814,6 +825,9 @@ function DeleteButton({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">{t('common.cancel', 'Cancel')}</Button>
+          </DialogClose>
           <Button variant="destructive" onClick={onDelete}>
             {t('admin.delete', 'Delete')}
           </Button>

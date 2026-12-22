@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
-import { View, Text, ScrollView, ActivityIndicator, RefreshControl } from 'react-native'
+import { useContext, useMemo, useState } from 'react'
+import { View, Text, ScrollView, Pressable, ActivityIndicator, RefreshControl } from 'react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { QueryClientContext } from '@tanstack/react-query'
 import {
   useNetqualityHostTargets, updateNetqualityHostTargets,
   type NetqualityISP, type NetqualityHostTarget,
@@ -8,7 +9,7 @@ import {
 import { cmpStr } from '@/lib/format'
 import { useTheme } from '@/theme'
 import { Screen } from '@/components/Screen'
-import { NavBar, Card, CardHead, Switch, Button, Empty, ErrLine, Input } from '@/components/ds'
+import { NavBar, Card, CardHead, Switch, Button, Empty, ErrLine, Input, Icon } from '@/components/ds'
 
 const ISP_ORDER: NetqualityISP[] = ['telecom', 'unicom', 'mobile', 'overseas']
 const ISP_LABEL: Record<NetqualityISP, string> = {
@@ -27,20 +28,20 @@ export function initialSelection(rows: readonly NetqualityHostTarget[]): Set<num
 function TargetPicker({ serverID }: { serverID: number }) {
   const t = useTheme()
   const router = useRouter()
+  const qc = useContext(QueryClientContext)
   const q = useNetqualityHostTargets(serverID)
   // Local edit buffer. Seeded lazily from query data on the render where it first
-  // resolves (a derive guarded by a "did we seed yet" ref-like flag in state),
-  // never via an effect.
+  // resolves (a derive guarded by a "did we seed yet" + dirty flag in state),
+  // never via an effect, and never clobbering unsaved edits on background refetch.
   const [seededFor, setSeededFor] = useState<readonly NetqualityHostTarget[] | null>(null)
+  const [dirty, setDirty] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(() => new Set())
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Derive the seed once per distinct query result object. Calling setState here
-  // during render (not in an effect) is the React-sanctioned reseed pattern and
-  // satisfies the no-setState-in-effect rule.
-  if (q.data && q.data !== seededFor) {
+  if (q.data && q.data !== seededFor && !dirty) {
     setSeededFor(q.data)
     setSelected(initialSelection(q.data))
   }
@@ -66,6 +67,7 @@ function TargetPicker({ serverID }: { serverID: number }) {
   }, [q.data, search])
 
   const toggle = (id: number) => {
+    setDirty(true)
     setSelected((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id); else next.add(id)
@@ -73,10 +75,19 @@ function TargetPicker({ serverID }: { serverID: number }) {
     })
   }
 
+  const onRefresh = async () => {
+    setRefreshing(true)
+    try { await q.refetch() } finally { setRefreshing(false) }
+  }
+
   const save = async () => {
     setBusy(true); setError(null)
     try {
       await updateNetqualityHostTargets(serverID, [...selected])
+      await Promise.all([
+        qc?.invalidateQueries({ queryKey: ['netquality-host-targets', serverID] }),
+        qc?.invalidateQueries({ queryKey: ['netquality-latest', serverID] }),
+      ])
       router.back()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'save failed')
@@ -100,22 +111,39 @@ function TargetPicker({ serverID }: { serverID: number }) {
     return <Empty>No enabled targets — add some in the Targets tab.</Empty>
   }
 
+  const totalFiltered = [...grouped.values()].reduce((n, arr) => n + arr.length, 0)
+
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 16, paddingBottom: 24, gap: 14 }}
-        refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={q.refetch} tintColor={t.primary} />}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.primary} />}
       >
-        <Input
-          testID="picker-search"
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search region, label, or host"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={{ height: 36, fontSize: t.fs.sm }}
-        />
+        <View style={{ justifyContent: 'center' }}>
+          <Input
+            testID="picker-search"
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search region, label, or host"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={{ height: 36, fontSize: t.fs.sm, paddingRight: 36 }}
+          />
+          {search !== '' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              onPress={() => setSearch('')}
+              style={{ position: 'absolute', right: 0, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Icon name="x" size={14} color={t.muted} />
+            </Pressable>
+          ) : null}
+        </View>
+        {totalFiltered === 0 ? <Empty>No matching targets.</Empty> : null}
         {ISP_ORDER.map((isp) => {
           const rows = grouped.get(isp) ?? []
           if (rows.length === 0) return null

@@ -23,28 +23,35 @@ export function Seg<T extends string>({ value, onChange, options, size = 'defaul
   const h = size === 'sm' ? 'h-7' : 'h-8'
   return (
     <div
+      role="group"
       className={cn(
         'inline-flex items-center border rounded-lg bg-sunken p-0.5 gap-0.5',
         h,
         className,
       )}
     >
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'h-full px-2.5 font-mono text-xs inline-flex items-center gap-1.5 rounded-md transition-all',
-            value === o.value
-              ? 'bg-elev text-foreground shadow-sm font-medium'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {o.icon && <o.icon className="h-3.5 w-3.5" />}
-          <span className="hidden sm:inline">{o.label}</span>
-        </button>
-      ))}
+      {options.map((o) => {
+        const active = value === o.value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            title={o.label}
+            aria-label={o.label}
+            aria-pressed={active}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'h-full px-2.5 font-mono text-xs inline-flex items-center gap-1.5 rounded-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              active
+                ? 'bg-elev text-foreground shadow-sm font-medium'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {o.icon && <o.icon className="h-3.5 w-3.5 shrink-0" />}
+            <span className={cn(o.icon && 'hidden sm:inline')}>{o.label}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }

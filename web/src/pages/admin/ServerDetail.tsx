@@ -1,5 +1,5 @@
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FolderTree, Terminal as TerminalIcon, ArrowUpCircle } from 'lucide-react'
 import { useServer, useTelemetry, usePatchServer, useDeleteServer, useRepair, usePushConfig, useServerIPCandidates, useServerInstallCommand, useUpdateAgent, useHostInventory, useHostTraffic, useSetTrafficResetDay, useResetTraffic } from '@/api/servers'
@@ -15,7 +15,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from '@/components/ui/dialog'
 import { TimeSeriesChart } from '@/components/TimeSeriesChart'
 import { InstallProgress } from '@/components/InstallProgress'
@@ -32,6 +32,14 @@ import { cn } from '@/lib/utils'
 export default function AdminServerDetail() {
   const { id: idStr } = useParams<{ id: string }>()
   const id = Number(idStr)
+  const { t } = useTranslation()
+  if (!Number.isInteger(id) || id <= 0) {
+    return <p className="text-sm text-muted-foreground">{t('common.not_found', 'Not found')}</p>
+  }
+  return <AdminServerDetailInner key={id} id={id} />
+}
+
+function AdminServerDetailInner({ id }: { id: number }) {
   const { t } = useTranslation()
   const toast = useUI((s) => s.toast)
   const navigate = useNavigate()
@@ -98,6 +106,13 @@ export default function AdminServerDetail() {
       ? Date.now() - new Date(s.agent_last_seen.Time).getTime() <= 90_000
       : false)
 
+  const saveField = (body: Parameters<typeof patch.mutate>[0]) => {
+    patch.mutate(body, {
+      onSuccess: () => toast('success', t('admin.saved', 'Saved')),
+      onError: (e: any) => toast('error', e?.message ?? t('common.error')),
+    })
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -112,11 +127,19 @@ export default function AdminServerDetail() {
               <DialogDescription>{t('admin.confirm_delete', { name: s.name })}</DialogDescription>
             </DialogHeader>
             <DialogFooter>
+              <DialogClose asChild>
+                <Button variant="outline">{t('common.cancel', 'Cancel')}</Button>
+              </DialogClose>
               <Button
                 variant="destructive"
+                disabled={del.isPending}
                 onClick={async () => {
-                  await del.mutateAsync(s.id)
-                  navigate('/admin/servers')
+                  try {
+                    await del.mutateAsync(s.id)
+                    navigate('/admin/servers')
+                  } catch (e: any) {
+                    toast('error', e?.message ?? t('common.error'))
+                  }
                 }}
               >
                 {t('admin.delete')}
@@ -165,7 +188,7 @@ export default function AdminServerDetail() {
       <Card>
         <CardHeader><CardTitle>Identity</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-sm">
-          <Field label="name" defaultValue={s.name} onBlur={(v) => patch.mutate({ name: v })} />
+          <Field label="name" defaultValue={s.name} onBlur={(v) => saveField({ name: v })} />
           <KV k="ssh_host" v={s.ssh_host?.String ?? '-'} />
           <div className="flex justify-between gap-4 items-center">
             <span className="text-muted-foreground">agent_version</span>
@@ -229,7 +252,12 @@ export default function AdminServerDetail() {
                   className="font-mono text-xs w-16 rounded border border-input bg-background px-2 py-0.5 text-right"
                   onBlur={(e) => {
                     const d = Number(e.target.value)
-                    if (d >= 1 && d <= 28 && d !== traffic.data!.reset_day) setDay.mutate(d)
+                    if (d >= 1 && d <= 28 && d !== traffic.data!.reset_day) {
+                      setDay.mutate(d, {
+                        onSuccess: () => toast('success', t('admin.saved', 'Saved')),
+                        onError: (err: any) => toast('error', err?.message ?? t('common.error')),
+                      })
+                    }
                   }}
                 />
               </div>
@@ -256,12 +284,12 @@ export default function AdminServerDetail() {
           <Field
             label="ssh_host"
             defaultValue={s.ssh_host?.String ?? ''}
-            onBlur={(v) => patch.mutate({ ssh_host: v })}
+            onBlur={(v) => saveField({ ssh_host: v })}
           />
           <div className="space-y-1">
             <Label>Pick from detected IPs</Label>
             {ipCandidates.data && ipCandidates.data.length > 0 ? (
-              <Select onValueChange={(v) => patch.mutate({ ssh_host: v })}>
+              <Select onValueChange={(v) => saveField({ ssh_host: v })}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select a candidate IP…" />
                 </SelectTrigger>
@@ -292,15 +320,20 @@ export default function AdminServerDetail() {
         <Button
           size="sm"
           variant="outline"
+          disabled={!isOnline}
           onClick={async () => {
-            const out = await openConsole(Number(id), { rows: 24, cols: 80, term: 'xterm-256color' })
-            openTab({
-              id: `console-${out.session_id}`,
-              sid: out.sid,
-              sessionId: out.session_id,
-              title: `console@${id}`,
-              kind: 'console',
-            })
+            try {
+              const out = await openConsole(Number(id), { rows: 24, cols: 80, term: 'xterm-256color' })
+              openTab({
+                id: `console-${out.session_id}`,
+                sid: out.sid,
+                sessionId: out.session_id,
+                title: s.name,
+                kind: 'console',
+              })
+            } catch (e: any) {
+              toast('error', e?.message ?? t('common.error'))
+            }
           }}
         >
           <TerminalIcon className="h-4 w-4 mr-1" />
@@ -373,22 +406,22 @@ export default function AdminServerDetail() {
           <Field
             label="public_alias"
             defaultValue={s.public_alias?.String ?? ''}
-            onBlur={(v) => patch.mutate({ public_alias: v })}
+            onBlur={(v) => saveField({ public_alias: v })}
           />
           <Field
             label="public_group"
             defaultValue={s.public_group?.String ?? ''}
-            onBlur={(v) => patch.mutate({ public_group: v })}
+            onBlur={(v) => saveField({ public_group: v })}
           />
           <Field
             label="country_code"
             defaultValue={s.country_code?.String ?? ''}
-            onBlur={(v) => patch.mutate({ country_code: v })}
+            onBlur={(v) => saveField({ country_code: v })}
           />
           <div className="flex items-center gap-2">
             <Switch
-              defaultChecked={s.show_on_public}
-              onCheckedChange={(v) => patch.mutate({ show_on_public: v })}
+              checked={s.show_on_public}
+              onCheckedChange={(v) => saveField({ show_on_public: v })}
             />
             <Label>show_on_public</Label>
           </div>
@@ -424,10 +457,15 @@ export default function AdminServerDetail() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              disabled={repair.isPending}
               onClick={async () => {
-                const out = await repair.mutateAsync()
-                setRepairToken({ token: out.enrollment_token, expires: out.expires_at })
-                toast('success', t('admin.repair_token_issued', { expires: new Date(out.expires_at).toLocaleString() }))
+                try {
+                  const out = await repair.mutateAsync()
+                  setRepairToken({ token: out.enrollment_token, expires: out.expires_at })
+                  toast('success', t('admin.repair_token_issued', { expires: new Date(out.expires_at).toLocaleString() }))
+                } catch (e: any) {
+                  toast('error', e?.message ?? t('common.error'))
+                }
               }}
             >
               {t('admin.repair')}
@@ -586,7 +624,12 @@ export default function AdminServerDetail() {
         onOpenChange={setConfirmReset}
         title={t('servers.reset_traffic')}
         description={t('servers.reset_traffic_confirm')}
-        onConfirm={() => resetTraffic.mutate()}
+        onConfirm={() =>
+          resetTraffic.mutate(undefined, {
+            onSuccess: () => toast('success', t('admin.saved', 'Saved')),
+            onError: (e: any) => toast('error', e?.message ?? t('common.error')),
+          })
+        }
       />
     </div>
   )
@@ -610,14 +653,27 @@ function Field({
   defaultValue: string
   onBlur: (v: string) => void
 }) {
+  const [val, setVal] = useState(defaultValue)
+  useEffect(() => {
+    setVal(defaultValue)
+  }, [defaultValue])
+  const commit = () => {
+    if (val !== defaultValue) onBlur(val)
+  }
   return (
     <div className="space-y-1">
       <Label>{label}</Label>
       <Input
-        defaultValue={defaultValue}
-        onBlur={(e) => {
-          const v = e.target.value
-          if (v !== defaultValue) onBlur(v)
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.currentTarget.blur()
+          } else if (e.key === 'Escape') {
+            setVal(defaultValue)
+            e.currentTarget.blur()
+          }
         }}
       />
     </div>

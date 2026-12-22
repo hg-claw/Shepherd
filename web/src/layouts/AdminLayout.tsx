@@ -14,6 +14,7 @@ import {
   Puzzle,
   Globe,
   Search,
+  ScrollText,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { LangToggle } from '@/components/LangToggle'
@@ -97,6 +98,7 @@ export function AdminLayout() {
         { to: '/admin/scripts', label: t('nav.batch', 'Batch'), icon: PlayCircle },
         { to: '/admin/files', label: t('nav.files', 'Files'), icon: FolderTree },
         { to: '/admin/plugins', label: t('nav.plugins', 'Plugins'), icon: Puzzle },
+        { to: '/admin/audit', label: t('nav.audit', 'Audit log'), icon: ScrollText },
         { to: '/admin/settings', label: t('admin.settings'), icon: SettingsIcon },
       ],
     },
@@ -104,6 +106,7 @@ export function AdminLayout() {
 
   const isActive = (to: string) => {
     if (to === '/') return false // Public wall is a separate site; never "active" in admin nav
+    if (to === '/admin/servers' && loc.pathname === '/admin/servers/new') return false
     return loc.pathname === to || loc.pathname.startsWith(to + '/')
   }
 
@@ -177,8 +180,9 @@ export function AdminLayout() {
         ) : (
           recents.map((s) => {
             const online =
-              s.agent_last_seen?.Valid &&
-              Date.now() - new Date(s.agent_last_seen.Time).getTime() <= 90_000
+              s.connected ??
+              (s.agent_last_seen?.Valid &&
+                Date.now() - new Date(s.agent_last_seen.Time).getTime() <= 90_000)
             return (
               <Link
                 key={s.id}
@@ -320,7 +324,7 @@ export function AdminLayout() {
                 <Menu className="h-4 w-4" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-64 p-0 sm:max-w-xs">
+            <SheetContent side="left" className="w-64 p-0 sm:max-w-xs overflow-y-auto">
               <div className="px-4 py-3 border-b h-12 flex items-center">
                 <BrandMark />
               </div>

@@ -336,3 +336,85 @@ func TestRoutes_ListHostTargets_FlagsSelectedRows(t *testing.T) {
 		t.Errorf("expected mix of selected/deselected rows; got %d/%d", selected, deselected)
 	}
 }
+
+func TestRoutes_UncheckingHostTargetPurgesHistoryAndHidesFromLatest(t *testing.T) {
+	p, mux := setupForRoutes(t)
+	// Add a second server to confirm per-host purging never touches sibling servers.
+	if _, err := p.deps.DB.Exec(`INSERT INTO servers (id, name) VALUES (2, 's2')`); err != nil {
+		t.Fatal(err)
+	}
+	var tids []int64
+	if err := p.deps.DB.Select(&tids, `SELECT id FROM netquality_targets WHERE enabled = true ORDER BY id LIMIT 2`); err != nil || len(tids) < 2 {
+		t.Fatalf("select targets: err=%v tids=%v", err, tids)
+	}
+	keepID, dropID := tids[0], tids[1]
+
+	// Select both targets on server 1 & server 2, and insert samples into raw/minute/hour.
+	bodyBoth, _ := json.Marshal(map[string]any{"target_ids": []int64{keepID, dropID}})
+	for _, sid := range []string{"1", "2"} {
+		req := httptest.NewRequest("PUT", "/hosts/"+sid+"/targets", bytes.NewReader(bodyBoth))
+		req.SetPathValue("server_id", sid)
+		mux.h["PUT /hosts/{server_id}/targets"](httptest.NewRecorder(), req)
+	}
+	now := time.Now().UTC()
+	for _, sid := range []int64{1, 2} {
+		for _, tid := range []int64{keepID, dropID} {
+			p.deps.DB.MustExec(`INSERT INTO netquality_samples_raw (server_id, target_id, ts, rtt_avg_ms, loss_pct, status) VALUES (?, ?, ?, 20, 0, 'ok')`, sid, tid, now)
+			p.deps.DB.MustExec(`INSERT INTO netquality_samples_minute (server_id, target_id, ts, rtt_avg_ms, loss_pct, samples) VALUES (?, ?, ?, 20, 0, 1)`, sid, tid, now)
+			p.deps.DB.MustExec(`INSERT INTO netquality_samples_hour (server_id, target_id, ts, rtt_avg_ms, loss_pct, samples) VALUES (?, ?, ?, 20, 0, 1)`, sid, tid, now)
+		}
+	}
+
+	// Uncheck dropID on server 1 (keep only keepID).
+	bodyKeep, _ := json.Marshal(map[string]any{"target_ids": []int64{keepID}})
+	req := httptest.NewRequest("PUT", "/hosts/1/targets", bytes.NewReader(bodyKeep))
+	req.SetPathValue("server_id", "1")
+	w := httptest.NewRecorder()
+	mux.h["PUT /hosts/{server_id}/targets"](w, req)
+	if w.Code != 200 {
+		t.Fatalf("putHostTargets status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Server 1's samples for dropID must be purged from all 3 tables; keepID and server 2 intact.
+	for _, tbl := range []string{"netquality_samples_raw", "netquality_samples_minute", "netquality_samples_hour"} {
+		var cDrop1, cKeep1, cDrop2 int
+		_ = p.deps.DB.Get(&cDrop1, `SELECT COUNT(*) FROM `+tbl+` WHERE server_id=1 AND target_id=?`, dropID)
+		_ = p.deps.DB.Get(&cKeep1, `SELECT COUNT(*) FROM `+tbl+` WHERE server_id=1 AND target_id=?`, keepID)
+		_ = p.deps.DB.Get(&cDrop2, `SELECT COUNT(*) FROM `+tbl+` WHERE server_id=2 AND target_id=?`, dropID)
+		if cDrop1 != 0 || cKeep1 != 1 || cDrop2 != 1 {
+			t.Errorf("%s counts: drop@s1=%d keep@s1=%d drop@s2=%d (want 0, 1, 1)", tbl, cDrop1, cKeep1, cDrop2)
+		}
+	}
+
+	// GET /samples/latest?server_id=1 must only return keepID (not dropID or any other unselected target).
+	wLatest := httptest.NewRecorder()
+	mux.h["GET /samples/latest"](wLatest, httptest.NewRequest("GET", "/samples/latest?server_id=1", nil))
+	if wLatest.Code != 200 {
+		t.Fatalf("latest status=%d body=%s", wLatest.Code, wLatest.Body.String())
+	}
+	var latestRows []struct {
+		TargetID int64 `json:"target_id"`
+	}
+	if err := json.Unmarshal(wLatest.Body.Bytes(), &latestRows); err != nil {
+		t.Fatal(err)
+	}
+	if len(latestRows) != 1 || latestRows[0].TargetID != keepID {
+		t.Fatalf("latest rows = %+v, want only target_id=%d", latestRows, keepID)
+	}
+
+	// Disabling keepID globally via PATCH /targets/{id} must also purge its samples across all servers.
+	patchReq := httptest.NewRequest("PATCH", "/targets/"+itoa(keepID), bytes.NewBufferString(`{"enabled":false}`))
+	patchReq.SetPathValue("id", itoa(keepID))
+	wPatch := httptest.NewRecorder()
+	mux.h["PATCH /targets/{id}"](wPatch, patchReq)
+	if wPatch.Code != 200 {
+		t.Fatalf("patchTarget status=%d body=%s", wPatch.Code, wPatch.Body.String())
+	}
+	for _, tbl := range []string{"netquality_samples_raw", "netquality_samples_minute", "netquality_samples_hour"} {
+		var c int
+		_ = p.deps.DB.Get(&c, `SELECT COUNT(*) FROM `+tbl+` WHERE target_id=?`, keepID)
+		if c != 0 {
+			t.Errorf("%s still has %d rows for globally disabled target %d", tbl, c, keepID)
+		}
+	}
+}

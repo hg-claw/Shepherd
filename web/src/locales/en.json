@@ -836,7 +836,7 @@
       }
     },
     "targets": {
-      "description": "Mainland CN targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes opt-in), alongside built-in overseas anchors (HK/TW/JP/SG/KR/US/Global). Built-in entries can be disabled without losing history; custom entries support ICMP (IP/host) or TCPing (host:port).",
+      "description": "Mainland CN targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes opt-in), alongside built-in overseas anchors (HK/TW/JP/SG/KR/US/Global). Disabling a target also removes its historical samples; custom entries support ICMP (IP/host) or TCPing (host:port).",
       "region": "Region",
       "label": "Label",
       "host": "Host",
@@ -879,7 +879,7 @@
     },
     "host_targets": {
       "title": "Targets for {{name}}",
-      "description": "Pick which targets this server should ping. Disabling a target here just opts THIS host out — the catalog stays unchanged.",
+      "description": "Pick which targets this server should ping. Unchecking a target removes its historical samples for this host and hides it from Results.",
       "clear_group": "click to clear group",
       "partial_group": "partial — click to select all",
       "select_all_group": "click to select all",

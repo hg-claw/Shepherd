@@ -37,6 +37,7 @@ func (p *Plugin) registerRoutes(mux plugins.Mux) {
 	// Catalog
 	mux.HandleFunc("GET /categories", p.listCategories)
 	mux.HandleFunc("GET /oix-groups", p.listOixGroups)
+	mux.HandleFunc("GET /wg-peer-usage", p.listWGPeerUsage)
 }
 
 // store builds a fresh Store bound to the runtime deps. Cheap to construct —
@@ -184,6 +185,15 @@ func (p *Plugin) getInbounds(w http.ResponseWriter, r *http.Request) {
 		sels = []Selection{}
 	}
 	writeJSON(w, 200, sels)
+}
+
+func (p *Plugin) listWGPeerUsage(w http.ResponseWriter, r *http.Request) {
+	usages, err := p.store().WGPeerUsages(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, usages)
 }
 
 type setInboundsBody struct {

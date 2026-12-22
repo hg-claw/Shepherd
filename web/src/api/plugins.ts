@@ -327,7 +327,7 @@ export type SingboxProtocol =
   | 'vmess-ws-tls' | 'vmess-h2-tls' | 'vmess-httpupgrade-tls'
   | 'trojan-tls'   | 'trojan-ws-tls' | 'trojan-h2-tls' | 'trojan-httpupgrade-tls'
   | 'hysteria2' | 'tuic-v5' | 'anytls' | 'shadowsocks-2022'
-  | 'snell-v5' | 'snell-v6'
+  | 'snell-v5' | 'snell-v6' | 'wireguard'
 
 export interface SingboxInbound {
   id: number
@@ -367,7 +367,9 @@ export interface SingboxInbound {
   upstream_tag?: string | null
   upstream_server_id?: number | null
   upstream_server_name?: string | null
+  upstream_protocol?: string | null
   relay_mode?: 'proxy' | 'forward'
+  wg_peer_count?: number
   created_at: string
   updated_at: string
 }
@@ -486,8 +488,66 @@ export const createSingboxInbound = (body: CreateSingboxInboundBody): Promise<Si
 export const patchSingboxInbound = (id: number, body: PatchSingboxInboundBody): Promise<SingboxInbound> =>
   api.patch<SingboxInbound>(`${SINGBOX}/inbounds/${id}`, body)
 
+export interface SingboxWGPeer {
+  id: number
+  inbound_id: number
+  name: string
+  client_private_key: string
+  client_public_key: string
+  preshared_key: string
+  client_ip: string
+  reserved: string
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateSingboxWGPeerBody {
+  name: string
+  client_private_key?: string
+  preshared_key?: string
+  generate_psk?: boolean
+  client_ip?: string
+  reserved?: string
+}
+
+export interface PatchSingboxWGPeerBody {
+  name?: string
+  client_ip?: string
+  preshared_key?: string
+  reserved?: string
+  rotate_keys?: boolean
+}
+
 export const deleteSingboxInbound = (id: number): Promise<void> =>
   api.del(`${SINGBOX}/inbounds/${id}`)
+
+export const generateSingboxWGKeypair = (): Promise<{
+  private_key: string
+  public_key: string
+  preshared_key: string
+}> => api.post(`${SINGBOX}/wg/keygen`, {})
+
+export const listAllSingboxWGPeers = (): Promise<SingboxWGPeer[]> =>
+  api.get<SingboxWGPeer[]>(`${SINGBOX}/wg-peers`)
+
+export const listSingboxWGPeers = (inboundID: number): Promise<SingboxWGPeer[]> =>
+  api.get<SingboxWGPeer[]>(`${SINGBOX}/inbounds/${inboundID}/peers`)
+
+export const createSingboxWGPeer = (
+  inboundID: number,
+  body: CreateSingboxWGPeerBody,
+): Promise<SingboxWGPeer> =>
+  api.post<SingboxWGPeer>(`${SINGBOX}/inbounds/${inboundID}/peers`, body)
+
+export const patchSingboxWGPeer = (
+  inboundID: number,
+  peerID: number,
+  body: PatchSingboxWGPeerBody,
+): Promise<SingboxWGPeer> =>
+  api.patch<SingboxWGPeer>(`${SINGBOX}/inbounds/${inboundID}/peers/${peerID}`, body)
+
+export const deleteSingboxWGPeer = (inboundID: number, peerID: number): Promise<void> =>
+  api.del(`${SINGBOX}/inbounds/${inboundID}/peers/${peerID}`)
 
 export const patchSingboxServerVersion = (
   serverID: number,

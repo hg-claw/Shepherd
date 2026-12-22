@@ -335,11 +335,20 @@ func surgeWGSection(n Node, sec string) string {
 	fmt.Fprintf(&b, "[WireGuard %s]\n", sec)
 	fmt.Fprintf(&b, "private-key = %s\n", wgField(n, "private_key"))
 	if ip := wgField(n, "ip"); ip != "" {
-		fmt.Fprintf(&b, "self-ip = %s\n", ip)
+		fmt.Fprintf(&b, "self-ip = %s\n", strings.Split(ip, "/")[0])
+	}
+	if ipv6 := wgField(n, "ipv6"); ipv6 != "" {
+		fmt.Fprintf(&b, "self-ip-v6 = %s\n", strings.Split(ipv6, "/")[0])
 	}
 	// Fixed operational defaults for Surge WireGuard.
 	b.WriteString("dns-server = 1.1.1.1, 8.8.8.8\n")
-	b.WriteString("mtu = 1420\n")
+	mtu := 1420
+	if m, ok := n.Extra["mtu"].(int); ok && m > 0 {
+		mtu = m
+	} else if m, ok := n.Extra["mtu"].(float64); ok && m > 0 {
+		mtu = int(m)
+	}
+	fmt.Fprintf(&b, "mtu = %d\n", mtu)
 	fmt.Fprintf(&b, `peer = (public-key = %s, allowed-ips = "0.0.0.0/0, ::/0", endpoint = %s:%d`, wgField(n, "public_key"), n.Server, n.Port)
 	if psk := wgField(n, "preshared_key"); psk != "" {
 		b.WriteString(", preshared-key = " + psk)
@@ -353,7 +362,7 @@ func shadowrocketWGLine(n Node) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s = wireguard, %s, %d, privateKey=%s, publicKey=%s", n.Name, n.Server, n.Port, wgField(n, "private_key"), wgField(n, "public_key"))
 	if ip := wgField(n, "ip"); ip != "" {
-		b.WriteString(", ip=" + ip)
+		b.WriteString(", ip=" + strings.Split(ip, "/")[0])
 	}
 	b.WriteString(", udp=1")
 	if psk := wgField(n, "preshared_key"); psk != "" {

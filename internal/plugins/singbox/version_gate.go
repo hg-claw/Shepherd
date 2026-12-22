@@ -107,6 +107,45 @@ func snellVersionGate(ctx context.Context, db *sqlx.DB, serverID int64, needs []
 	return nil
 }
 
+// requiresSingbox111 reports whether a protocol needs sing-box 1.11+.
+// WireGuard endpoints landed upstream in 1.11.0.
+func requiresSingbox111(protocol string) bool {
+	return protocol == "wireguard"
+}
+
+func inboundNeeds111(protocol, role, relayMode string) bool {
+	if role == "relay" && relayMode == "forward" {
+		return false
+	}
+	return requiresSingbox111(protocol)
+}
+
+func wireguardVersionGate(ctx context.Context, db *sqlx.DB, serverID int64, needs []string) error {
+	if len(needs) == 0 {
+		return nil
+	}
+	store := &plugins.Store{DB: db}
+	host, err := store.GetHost(ctx, "singbox", serverID)
+	if err != nil {
+		return fmt.Errorf("wireguard endpoints %v require sing-box 1.11+, but the deployed version is unknown: %w", needs, err)
+	}
+	if !singboxMinorAtLeast(host.DeployedVersion.String, 1, 11) {
+		return fmt.Errorf("wireguard endpoints %v require sing-box 1.11+, server %d %s — upgrade it on the Deploy tab first",
+			needs, serverID, describeDeployedVersion(host.DeployedVersion.String))
+	}
+	return nil
+}
+
+func checkWireGuardVersionGate(ctx context.Context, db *sqlx.DB, serverID int64, views []InboundView) error {
+	var needs []string
+	for _, v := range views {
+		if inboundNeeds111(v.Protocol, v.Role, v.RelayMode) {
+			needs = append(needs, v.Tag)
+		}
+	}
+	return wireguardVersionGate(ctx, db, serverID, needs)
+}
+
 // checkSnellVersionGate refuses to deploy a config containing snell
 // inbounds to a host running sing-box older than 1.14. Without this the
 // binary rejects the config with a FATAL in journalctl that the panel

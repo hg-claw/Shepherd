@@ -671,6 +671,13 @@ func clashProxy(n Node) map[string]any {
 		if ip := wgField(n, "ip"); ip != "" {
 			p["ip"] = wgIPCIDR(ip)
 		}
+		if ipv6 := wgField(n, "ipv6"); ipv6 != "" {
+			if strings.Contains(ipv6, "/") {
+				p["ipv6"] = ipv6
+			} else {
+				p["ipv6"] = ipv6 + "/128"
+			}
+		}
 		p["allowed-ips"] = []string{"0.0.0.0/0", "::/0"}
 		if res := wgReserved(wgField(n, "reserved")); res != nil {
 			p["reserved"] = res

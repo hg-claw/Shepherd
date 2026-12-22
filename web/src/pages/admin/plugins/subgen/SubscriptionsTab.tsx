@@ -4,7 +4,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, RotateCw, Server, Trash2 } from 'lucide-react'
 import { useServers } from '@/api/servers'
 import { effectiveServerEntries } from '@/lib/entryIPs'
-import { listXrayInbounds, listSingboxInbounds, listMieruInbounds } from '@/api/plugins'
+import {
+  listXrayInbounds,
+  listSingboxInbounds,
+  listAllSingboxWGPeers,
+  listMieruInbounds,
+  type SingboxInbound,
+  type SingboxWGPeer,
+} from '@/api/plugins'
 import {
   listSubgenSubscriptions,
   listSubgenTemplates,
@@ -14,6 +21,7 @@ import {
   rotateSubgenToken,
   getSubgenInbounds,
   setSubgenInbounds,
+  listSubgenWGPeerUsage,
   type SubgenSubscription,
   type SubgenTemplate,
   type SubgenSelection,
@@ -271,7 +279,7 @@ function NewSubscriptionDialog({
 // ── Node picker dialog ──────────────────────────────────────────────────────────
 
 function selKey(s: SubgenSelection) {
-  return `${s.source}:${s.inbound_id}`
+  return `${s.source}:${s.inbound_id}:${s.peer_id ?? 0}`
 }
 
 function NodePickerDialog({
@@ -294,6 +302,14 @@ function NodePickerDialog({
   const singboxQ = useQuery({
     queryKey: ['subgen-picker-singbox'],
     queryFn: () => listSingboxInbounds(),
+  })
+  const wgPeersQ = useQuery({
+    queryKey: ['singbox', 'wg-peers-all'],
+    queryFn: () => listAllSingboxWGPeers().catch(() => []),
+  })
+  const wgUsageQ = useQuery({
+    queryKey: ['subgen-wg-peer-usage'],
+    queryFn: () => listSubgenWGPeerUsage().catch(() => []),
   })
   const mieruQ = useQuery({
     queryKey: ['subgen-picker-mieru'],
@@ -322,13 +338,17 @@ function NodePickerDialog({
   const save = useMutation({
     mutationFn: () => {
       const sels: SubgenSelection[] = [...selected].map((k) => {
-        const [source, id] = k.split(':')
-        return { source: source as SubgenSelection['source'], inbound_id: Number(id) }
+        const [source, id, peer] = k.split(':')
+        const peerID = Number(peer || 0)
+        return peerID > 0
+          ? { source: source as SubgenSelection['source'], inbound_id: Number(id), peer_id: peerID }
+          : { source: source as SubgenSelection['source'], inbound_id: Number(id) }
       })
       return setSubgenInbounds(subscription.id, sels)
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['subgen-inbounds', subscription.id] })
+      qc.invalidateQueries({ queryKey: ['subgen-wg-peer-usage'] })
       toast('success', t('subgen.subscriptions.save_nodes_toast', 'Nodes saved'))
       onClose()
     },
@@ -344,11 +364,25 @@ function NodePickerDialog({
     arr.push({ id: ib.id, tag: ib.tag, protocol: ib.protocol, port: ib.port })
     xrayByServer.set(ib.server_id, arr)
   }
-  const singboxByServer = new Map<number, { id: number; tag: string; protocol: string; port: number }[]>()
+  const singboxByServer = new Map<number, SingboxInbound[]>()
   for (const ib of singboxQ.data ?? []) {
     const arr = singboxByServer.get(ib.server_id) ?? []
-    arr.push({ id: ib.id, tag: ib.tag, protocol: ib.protocol, port: ib.port })
+    arr.push(ib)
     singboxByServer.set(ib.server_id, arr)
+  }
+  const peersByInbound = new Map<number, SingboxWGPeer[]>()
+  for (const peer of wgPeersQ.data ?? []) {
+    const arr = peersByInbound.get(peer.inbound_id) ?? []
+    arr.push(peer)
+    peersByInbound.set(peer.inbound_id, arr)
+  }
+  // Map peer_id → OTHER subscription names currently using that peer.
+  const otherSubsByPeerID = new Map<number, string[]>()
+  for (const u of wgUsageQ.data ?? []) {
+    if (u.subscription_id === subscription.id) continue
+    const arr = otherSubsByPeerID.get(u.peer_id) ?? []
+    if (!arr.includes(u.subscription_name)) arr.push(u.subscription_name)
+    otherSubsByPeerID.set(u.peer_id, arr)
   }
   const mieruByServer = new Map<number, { id: number; tag: string; protocol: string; port: number }[]>()
   for (const ib of mieruQ.data ?? []) {
@@ -402,6 +436,60 @@ function NodePickerDialog({
                     )
                   })}
                   {sib.map((ib) => {
+                    const isForwardWG = ib.role === 'relay' && ib.relay_mode === 'forward' && ib.upstream_protocol === 'wireguard'
+                    const isWG = ib.protocol === 'wireguard' || isForwardWG
+                    if (isWG) {
+                      const wgOwnerID = isForwardWG && ib.upstream_inbound_id ? ib.upstream_inbound_id : ib.id
+                      const peers = peersByInbound.get(wgOwnerID) ?? []
+                      return (
+                        <div key={`s${ib.id}`} className="py-1 space-y-1">
+                          <div className="flex items-center gap-2 text-sm">
+                            <span className="text-2xs uppercase rounded bg-muted px-1 py-0.5 text-muted-foreground">singbox</span>
+                            <span className="font-mono">{ib.alias || ib.tag}</span>
+                            <span className="text-fg-dim text-2xs">wireguard :{ib.port}</span>
+                            {isForwardWG && ib.upstream_server_name && (
+                              <span className="text-fg-dim text-2xs">→ {ib.upstream_server_name}</span>
+                            )}
+                          </div>
+                          {peers.length === 0 ? (
+                            <div className="pl-6 text-2xs text-muted-foreground">
+                              {t('subgen.subscriptions.wg_no_peers', 'No WireGuard peers yet — add peers in the sing-box plugin.')}
+                            </div>
+                          ) : (
+                            <div className="pl-6 space-y-1">
+                              {peers.map((peer) => {
+                                const sel: SubgenSelection = { source: 'singbox', inbound_id: ib.id, peer_id: peer.id }
+                                const checked = selected.has(selKey(sel))
+                                const otherSubs = otherSubsByPeerID.get(peer.id) ?? []
+                                return (
+                                  <div key={`s${ib.id}-p${peer.id}`} className="space-y-0.5">
+                                    <label className="flex flex-wrap items-center gap-2 text-xs cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => toggle(sel)}
+                                      />
+                                      <span className="font-mono font-medium">{peer.name}</span>
+                                      <span className="font-mono text-fg-dim">{peer.client_ip}</span>
+                                      {otherSubs.length > 0 && (
+                                        <span className="text-2xs rounded bg-warn/15 text-warn px-1.5 py-0.5">
+                                          {t('subgen.subscriptions.wg_peer_in_use', 'in use: {{subs}}', { subs: otherSubs.join(', ') })}
+                                        </span>
+                                      )}
+                                    </label>
+                                    {checked && otherSubs.length > 0 && (
+                                      <div className="pl-5 text-2xs text-warn">
+                                        {t('subgen.subscriptions.wg_peer_conflict_warn', 'Shared with {{subs}} — concurrent connections with the same peer will disconnect each other.', { subs: otherSubs.join(', ') })}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    }
                     const sel: SubgenSelection = { source: 'singbox', inbound_id: ib.id }
                     return (
                       <label key={`s${ib.id}`} className="flex items-center gap-2 text-sm cursor-pointer">

@@ -354,6 +354,7 @@ export default function BulkRelayDialog({ open, onOpenChange, landingInbound, al
                 type="button"
                 size="xs"
                 variant={mode === 'proxy' ? 'default' : 'outline'}
+                disabled={proto === 'wireguard'}
                 onClick={() => setMode('proxy')}
               >
                 {t('singbox.bulk_relay_dialog.mode_proxy', 'Proxy (per-relay keys)')}

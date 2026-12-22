@@ -509,7 +509,7 @@ export function TemplateEditor({
                 <div>
                   <Label className="text-xs">{t('subgen.templates.custom_nodes_label', 'Custom nodes (share links)')}</Label>
                   <p className="text-fg-dim text-2xs mt-0.5 mb-1">
-                    {t('subgen.templates.custom_nodes_desc_pre', 'One proxy share link per line (')}<code>vless://</code>, <code>ss://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>hysteria2://</code>, <code>tuic://</code>, <code>anytls://</code>
+                    {t('subgen.templates.custom_nodes_desc_pre', 'One proxy share link per line (')}<code>vless://</code>, <code>ss://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>hysteria2://</code>, <code>tuic://</code>, <code>anytls://</code>, <code>wg://</code>, <code>wireguard://</code>
                     {t('subgen.templates.custom_nodes_desc_mid', '). The name after')} <code>#</code>{' '}
                     {t('subgen.templates.custom_nodes_desc_post', 'becomes the node name; parsed nodes appear in the preview.')}
                   </p>

@@ -37,9 +37,20 @@ type Subscription struct {
 }
 
 // Selection represents a row in subgen_subscription_inbounds.
+// PeerID is 0 for non-WireGuard inbounds and >0 when binding a specific
+// sing-box WireGuard peer (directly or via a forward relay).
 type Selection struct {
 	Source    string `db:"source"     json:"source"`
 	InboundID int64  `db:"inbound_id" json:"inbound_id"`
+	PeerID    int64  `db:"peer_id"    json:"peer_id,omitempty"`
+}
+
+// WGPeerUsage describes a subscription currently bound to a WireGuard peer.
+type WGPeerUsage struct {
+	PeerID           int64  `db:"peer_id"           json:"peer_id"`
+	InboundID        int64  `db:"inbound_id"        json:"inbound_id"`
+	SubscriptionID   int64  `db:"subscription_id"   json:"subscription_id"`
+	SubscriptionName string `db:"subscription_name" json:"subscription_name"`
 }
 
 // newToken generates 18 random bytes hex-encoded (36-char string).
@@ -196,9 +207,10 @@ func (s *Store) SetInbounds(ctx context.Context, subID int64, sels []Selection) 
 	}
 	for _, sel := range sels {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO subgen_subscription_inbounds (subscription_id, source, inbound_id)
-			 VALUES ($1, $2, $3)`,
-			subID, sel.Source, sel.InboundID); err != nil {
+			`INSERT INTO subgen_subscription_inbounds (subscription_id, source, inbound_id, peer_id)
+			 VALUES ($1, $2, $3, $4)
+			 ON CONFLICT (subscription_id, source, inbound_id, peer_id) DO NOTHING`,
+			subID, sel.Source, sel.InboundID, sel.PeerID); err != nil {
 			return err
 		}
 	}
@@ -209,9 +221,22 @@ func (s *Store) SetInbounds(ctx context.Context, subID int64, sels []Selection) 
 func (s *Store) InboundsFor(ctx context.Context, subID int64) ([]Selection, error) {
 	var rows []Selection
 	err := s.DB.SelectContext(ctx, &rows,
-		`SELECT source, inbound_id
+		`SELECT source, inbound_id, peer_id
 		 FROM subgen_subscription_inbounds
 		 WHERE subscription_id=$1
-		 ORDER BY source, inbound_id`, subID)
+		 ORDER BY source, inbound_id, peer_id`, subID)
+	return rows, err
+}
+
+// WGPeerUsages returns every subscription currently referencing a WireGuard peer
+// (peer_id > 0), allowing the UI to warn when two subscriptions share a peer.
+func (s *Store) WGPeerUsages(ctx context.Context) ([]WGPeerUsage, error) {
+	rows := []WGPeerUsage{}
+	err := s.DB.SelectContext(ctx, &rows, `
+		SELECT si.peer_id, si.inbound_id, si.subscription_id, s.name AS subscription_name
+		  FROM subgen_subscription_inbounds si
+		  JOIN subgen_subscriptions s ON s.id = si.subscription_id
+		 WHERE si.peer_id > 0
+		 ORDER BY si.peer_id, si.subscription_id, si.inbound_id`)
 	return rows, err
 }

@@ -247,6 +247,30 @@ func parseURINode(line, proto string) (Node, error) {
 	return n, nil
 }
 
+func queryCI(q url.Values, keys ...string) string {
+	for _, k := range keys {
+		if v := q.Get(k); v != "" {
+			return v
+		}
+	}
+	for k, vals := range q {
+		if len(vals) == 0 || vals[0] == "" {
+			continue
+		}
+		for _, want := range keys {
+			if strings.EqualFold(k, want) {
+				return vals[0]
+			}
+		}
+	}
+	return ""
+}
+
+// fixBase64Spaces repairs '+' characters that URL query decoding turns into ' '.
+func fixBase64Spaces(s string) string {
+	return strings.ReplaceAll(strings.TrimSpace(s), " ", "+")
+}
+
 func parseWireGuard(line string) (Node, error) {
 	body, name := splitFragment(line)
 	u, err := url.Parse(body)
@@ -259,33 +283,50 @@ func parseWireGuard(line string) (Node, error) {
 		return Node{}, fmt.Errorf("wireguard: missing host/port")
 	}
 	q := u.Query()
-	priv := firstNonEmpty(q.Get("privateKey"), q.Get("private_key"))
-	pub := firstNonEmpty(q.Get("publicKey"), q.Get("public_key"))
+	priv := fixBase64Spaces(queryCI(q, "privateKey", "private_key"))
+	if priv == "" && u.User != nil {
+		priv = fixBase64Spaces(u.User.Username())
+	}
+	pub := fixBase64Spaces(queryCI(q, "publicKey", "public_key"))
 	if priv == "" || pub == "" {
 		return Node{}, fmt.Errorf("wireguard: missing keys")
 	}
 	extra := map[string]any{
 		"private_key": priv,
 		"public_key":  pub,
-		"udp":         q.Get("udp") != "0",
+		"udp":         queryCI(q, "udp") != "0",
 	}
-	if psk := firstNonEmpty(q.Get("presharedKey"), q.Get("preshared_key")); psk != "" {
+	if psk := fixBase64Spaces(queryCI(q, "presharedKey", "preshared_key")); psk != "" {
 		extra["preshared_key"] = psk
 	}
-	if ip := firstNonEmpty(q.Get("ip"), q.Get("address")); ip != "" {
-		extra["ip"] = ip
+	if addrRaw := queryCI(q, "ip", "address"); addrRaw != "" {
+		for _, part := range strings.Split(addrRaw, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			if strings.Contains(p, ":") {
+				if _, exists := extra["ipv6"]; !exists {
+					extra["ipv6"] = p
+				}
+			} else {
+				if _, exists := extra["ip"]; !exists {
+					extra["ip"] = p
+				}
+			}
+		}
 	}
-	if res := q.Get("reserved"); res != "" {
+	if res := queryCI(q, "reserved"); res != "" {
 		extra["reserved"] = res
 	}
-	if m := q.Get("mtu"); m != "" {
+	if m := queryCI(q, "mtu"); m != "" {
 		if mtu, err := strconv.Atoi(m); err == nil {
 			extra["mtu"] = mtu
 		}
 	}
 	return Node{
 		Protocol: "wireguard", Server: host, Port: port,
-		Name: nameOr(withFlag(q.Get("flag"), name), host, port), Extra: extra,
+		Name: nameOr(withFlag(queryCI(q, "flag"), name), host, port), Extra: extra,
 	}, nil
 }
 

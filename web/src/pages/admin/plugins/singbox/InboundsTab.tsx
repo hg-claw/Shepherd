@@ -15,7 +15,8 @@ import {
 } from '@/api/plugins'
 import InboundDialog from './InboundDialog'
 import BulkRelayDialog from './BulkRelayDialog'
-import { useServers } from '@/api/servers'
+import WGPeersDialog from './WGPeersDialog'
+import { useServers, type ServerEntryIP } from '@/api/servers'
 import { effectiveServerEntries, formatURLHost } from '@/lib/entryIPs'
 
 // All 18 protocols that have share-URL builders implemented.
@@ -289,6 +290,11 @@ export default function InboundsTab() {
   >(null)
 
   const [bulkRelayTarget, setBulkRelayTarget] = useState<SingboxInbound | null>(null)
+  const [peersTarget, setPeersTarget] = useState<{
+    wgInbound: SingboxInbound
+    connectInbound: SingboxInbound
+    entries: ServerEntryIP[]
+  } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<SingboxInbound | null>(null)
 
   return (
@@ -407,6 +413,11 @@ export default function InboundsTab() {
                   const isForwardRelay = i.role === 'relay' && i.relay_mode === 'forward'
                   const missingCert = needsTLS && !isForwardRelay && i.cert_id == null
                   const isActive = activeMap.get(i.tag) === true
+                  const wgOwner = i.protocol === 'wireguard' && !isForwardRelay
+                    ? i
+                    : (isForwardRelay && i.upstream_inbound_id != null && inboundByID.get(i.upstream_inbound_id)?.protocol === 'wireguard'
+                        ? inboundByID.get(i.upstream_inbound_id)!
+                        : null)
 
                   return (
                     <TableRow key={i.id}>
@@ -439,29 +450,41 @@ export default function InboundsTab() {
                       <TableCell className="font-mono text-sm">{i.port}</TableCell>
                       <TableCell className="font-mono text-sm text-muted-foreground">{i.alias || '—'}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">
+                        {wgOwner && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            className="mr-1"
+                            onClick={() => setPeersTarget({ wgInbound: wgOwner, connectInbound: i, entries })}
+                          >
+                            {t('singbox.wg.peers_button', 'Peers ({{n}})', { n: wgOwner.wg_peer_count ?? 0 })}
+                          </Button>
+                        )}
                         {isLanding && (
                           <Button size="xs" variant="ghost"
                             onClick={() => setBulkRelayTarget(i)}>
                             + {t('singbox.inbounds.bulk_relay_button', 'Bulk Relay')}
                           </Button>
                         )}
-                        <Button size="xs" variant="ghost"
-                          disabled={!canCopyURL}
-                          title={copyTitle}
-                          onClick={async () => {
-                            if (!shareText) return
-                            try {
-                              await copyText(shareText)
-                              toast(
-                                'success',
-                                shareURLs.length > 1
-                                  ? t('server.entry_ips.copied_multi_toast', 'Copied {{n}} entry URLs', { n: shareURLs.length })
-                                  : t('singbox.inbounds.copy_url_copied_toast', 'Share URL copied'),
-                              )
-                            } catch (e) { toast('error', String((e as Error)?.message ?? e)) }
-                          }}>
-                          {t('singbox.inbounds.copy_url_button', 'Copy URL')}
-                        </Button>
+                        {!wgOwner && (
+                          <Button size="xs" variant="ghost"
+                            disabled={!canCopyURL}
+                            title={copyTitle}
+                            onClick={async () => {
+                              if (!shareText) return
+                              try {
+                                await copyText(shareText)
+                                toast(
+                                  'success',
+                                  shareURLs.length > 1
+                                    ? t('server.entry_ips.copied_multi_toast', 'Copied {{n}} entry URLs', { n: shareURLs.length })
+                                    : t('singbox.inbounds.copy_url_copied_toast', 'Share URL copied'),
+                                )
+                              } catch (e) { toast('error', String((e as Error)?.message ?? e)) }
+                            }}>
+                            {t('singbox.inbounds.copy_url_button', 'Copy URL')}
+                          </Button>
+                        )}
                         <Button size="xs" variant="ghost"
                           onClick={() => setDialog({ kind: 'edit', inbound: i })}>
                           {t('singbox.inbounds.edit_button', 'Edit')}
@@ -521,6 +544,15 @@ export default function InboundsTab() {
           onOpenChange={(v) => { if (!v) setBulkRelayTarget(null) }}
           landingInbound={bulkRelayTarget}
           allInbounds={inboundsQ.data ?? []}
+        />
+      )}
+      {peersTarget && (
+        <WGPeersDialog
+          open
+          onClose={() => setPeersTarget(null)}
+          wgInbound={peersTarget.wgInbound}
+          connectInbound={peersTarget.connectInbound}
+          entries={peersTarget.entries}
         />
       )}
     </div>

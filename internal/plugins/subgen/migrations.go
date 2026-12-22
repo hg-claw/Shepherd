@@ -12,7 +12,7 @@ import (
 var migFS embed.FS
 
 func loadMigrations(driver shepdb.Driver) []plugins.Migration {
-	names := []string{"0001_subgen.up.sql"}
+	names := []string{"0001_subgen.up.sql", "0002_selection_peer_id.up.sql"}
 	subdir := "sqlite"
 	if driver == shepdb.DriverPostgres {
 		subdir = "postgres"

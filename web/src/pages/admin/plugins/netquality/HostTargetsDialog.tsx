@@ -124,7 +124,7 @@ export default function HostTargetsDialog({ open, onOpenChange, serverID, server
           <div className="flex flex-col min-h-0 flex-1 gap-3">
             <div className="shrink-0 space-y-2.5">
               <div className="text-xs text-muted-foreground">
-                {t('netquality.host_targets.description', 'Pick which targets this server should ping. Disabling a target here just opts THIS host out — the catalog stays unchanged.')}
+                {t('netquality.host_targets.description', 'Pick which targets this server should ping. Unchecking a target removes its historical samples for this host and hides it from Results without changing the global catalog.')}
               </div>
 
               {(q.data ?? []).length > 0 && (

@@ -61,7 +61,11 @@ export default function TargetsTab() {
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       patchNetqualityTarget(id, { enabled }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['netquality', 'targets'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['netquality', 'targets'] })
+      qc.invalidateQueries({ queryKey: ['netquality', 'host-targets'] })
+      qc.invalidateQueries({ queryKey: ['netquality', 'latest'] })
+    },
     onError: (e: unknown) => toast('error', String((e as Error)?.message ?? e)),
   })
   const remove = useMutation({
@@ -69,6 +73,8 @@ export default function TargetsTab() {
     onSuccess: () => {
       toast('success', t('netquality.targets.removed_toast', 'Removed'))
       qc.invalidateQueries({ queryKey: ['netquality', 'targets'] })
+      qc.invalidateQueries({ queryKey: ['netquality', 'host-targets'] })
+      qc.invalidateQueries({ queryKey: ['netquality', 'latest'] })
     },
     onError: (e: unknown) => toast('error', String((e as Error)?.message ?? e)),
   })
@@ -171,7 +177,7 @@ export default function TargetsTab() {
       <p className="text-sm text-muted-foreground">
         {t(
           'netquality.targets.description',
-          'Targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes can be enabled on demand). Synced entries can be disabled without losing history; custom entries support ICMP (IP/host) or TCPing (host:port).',
+          'Domestic targets are synced periodically from zstaticcdn.com alongside built-in overseas anchors. Disabling a target deletes its historical samples and hides it from Results; custom entries support ICMP (IP/host) or TCPing (host:port).',
         )}
       </p>
 

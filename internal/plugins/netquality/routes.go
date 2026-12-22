@@ -144,10 +144,32 @@ func (p *Plugin) patchTarget(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "noop": true})
 		return
 	}
+	tx, err := p.deps.DB.BeginTxx(r.Context(), nil)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	args = append(args, id)
 	q := "UPDATE netquality_targets SET " + strings.Join(sets, ", ") +
 		" WHERE id = $" + strconv.Itoa(idx)
-	if _, err := p.deps.DB.ExecContext(r.Context(), q, args...); err != nil {
+	if _, err := tx.ExecContext(r.Context(), q, args...); err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	// When a target is disabled globally, purge its historical samples so
+	// deselected targets leave no stale data behind.
+	if b.Enabled != nil && !*b.Enabled {
+		for _, tbl := range []string{"netquality_samples_raw", "netquality_samples_minute", "netquality_samples_hour"} {
+			if _, err := tx.ExecContext(r.Context(),
+				`DELETE FROM `+tbl+` WHERE target_id = $1`, id); err != nil {
+				writeErr(w, 500, err)
+				return
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		writeErr(w, 500, err)
 		return
 	}
@@ -348,8 +370,25 @@ func (p *Plugin) putHostTargets(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, tid := range b.TargetIDs {
 		if _, err := tx.ExecContext(r.Context(),
-			`INSERT INTO netquality_host_targets (server_id, target_id, enabled) VALUES ($1, $2, true)`,
+			`INSERT INTO netquality_host_targets (server_id, target_id, enabled) VALUES ($1, $2, true)
+			 ON CONFLICT (server_id, target_id) DO UPDATE SET enabled = true`,
 			sid, tid); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+	}
+	// Purge historical samples for any target unchecked on this host so
+	// removed targets leave no stale results behind.
+	for _, tbl := range []string{"netquality_samples_raw", "netquality_samples_minute", "netquality_samples_hour"} {
+		if _, err := tx.ExecContext(r.Context(),
+			`DELETE FROM `+tbl+`
+			  WHERE server_id = $1
+			    AND NOT EXISTS (
+			      SELECT 1 FROM netquality_host_targets ht
+			       WHERE ht.server_id = $1
+			         AND ht.target_id = `+tbl+`.target_id
+			         AND ht.enabled = true
+			    )`, sid); err != nil {
 			writeErr(w, 500, err)
 			return
 		}
@@ -430,15 +469,17 @@ func (p *Plugin) latestPerTarget(w http.ResponseWriter, r *http.Request) {
 		LossPct  *float64   `db:"loss_pct"   json:"loss_pct,omitempty"`
 		Status   *string    `db:"status"     json:"status,omitempty"`
 	}
-	// For each enabled target return the freshest raw sample for this
-	// server. Correlated subquery is cheaper than a window function and
-	// stays portable across sqlite + postgres.
+	// For each target currently selected on this host (and globally enabled),
+	// return its freshest raw sample. Targets unchecked for this host are
+	// excluded from the Results view.
 	var rows []row
 	if err := p.deps.DB.SelectContext(r.Context(), &rows, `
 		SELECT
 		  t.id AS target_id, t.isp, t.region, t.label,
 		  s.ts, s.rtt_avg_ms, s.loss_pct, s.status
 		FROM netquality_targets t
+		JOIN netquality_host_targets ht
+		  ON ht.target_id = t.id AND ht.server_id = $1 AND ht.enabled = true
 		LEFT JOIN netquality_samples_raw s
 		  ON s.target_id = t.id AND s.server_id = $1
 		 AND s.ts = (SELECT MAX(ts) FROM netquality_samples_raw

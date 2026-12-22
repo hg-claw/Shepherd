@@ -123,7 +123,8 @@ func TestNodeSyncer_SyncReconcilesAndPreservesPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
-	if res.Added != 8 || res.Retired != 2 || res.ProvinceCount != 6 || res.CityCount != 2 {
+	wantAdded := 8 + len(builtinOverseasTargets)
+	if res.Added != wantAdded || res.Retired != 2 || res.ProvinceCount != 6 || res.CityCount != 2 || res.OverseasCount != len(builtinOverseasTargets) {
 		t.Fatalf("unexpected first sync result: %+v", res)
 	}
 	if pushed.Load() != 1 {
@@ -147,22 +148,24 @@ func TestNodeSyncer_SyncReconcilesAndPreservesPreferences(t *testing.T) {
 		t.Errorf("expected custom target 102 to stay enabled")
 	}
 
-	// Host 1 should have been auto-seeded with the newly-enabled targets (6 provinces + 1 custom = 7).
+	// Host 1 should have been auto-seeded with the newly-enabled targets (6 provinces + 8 overseas + 1 custom).
 	var hostActive int
 	_ = db.Get(&hostActive, `
 		SELECT COUNT(*)
 		  FROM netquality_host_targets ht
 		  JOIN netquality_targets t ON t.id = ht.target_id
 		 WHERE ht.server_id = 1 AND ht.enabled = true AND t.enabled = true`)
-	if hostActive != 7 {
-		t.Errorf("host 1 active targets = %d, want 7 (6 provinces + 1 custom)", hostActive)
+	wantHostActive := 6 + len(builtinOverseasTargets) + 1
+	if hostActive != wantHostActive {
+		t.Errorf("host 1 active targets = %d, want %d (6 provinces + %d overseas + 1 custom)", hostActive, wantHostActive, len(builtinOverseasTargets))
 	}
 
-	// Operator disables one province target and enables one city target.
+	// Operator disables one province target and one overseas target, and enables one city target.
 	_, _ = db.Exec(`UPDATE netquality_targets SET enabled = false WHERE host = 'bj-ct-v4.ip.zstaticcdn.com:80'`)
+	_, _ = db.Exec(`UPDATE netquality_targets SET enabled = false WHERE source = 'builtin' AND host = '1.1.1.1'`)
 	_, _ = db.Exec(`UPDATE netquality_targets SET enabled = true WHERE host = 'sn-xian-cm-v4.ip.zstaticcdn.com:443'`)
 
-	// Second sync is idempotent and preserves operator toggles.
+	// Second sync is idempotent and preserves operator toggles (including overseas).
 	res2, err := syncer.SyncNow(context.Background())
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
@@ -170,18 +173,22 @@ func TestNodeSyncer_SyncReconcilesAndPreservesPreferences(t *testing.T) {
 	if res2.Added != 0 || res2.Updated != 0 || res2.Retired != 0 {
 		t.Errorf("second sync should be no-op, got %+v", res2)
 	}
-	var bjEn, xianEn bool
+	var bjEn, xianEn, cfEn bool
 	_ = db.Get(&bjEn, `SELECT enabled FROM netquality_targets WHERE host = 'bj-ct-v4.ip.zstaticcdn.com:80'`)
 	_ = db.Get(&xianEn, `SELECT enabled FROM netquality_targets WHERE host = 'sn-xian-cm-v4.ip.zstaticcdn.com:443'`)
+	_ = db.Get(&cfEn, `SELECT enabled FROM netquality_targets WHERE source = 'builtin' AND host = '1.1.1.1'`)
 	if bjEn {
 		t.Errorf("operator-disabled province target was re-enabled by sync")
+	}
+	if cfEn {
+		t.Errorf("operator-disabled overseas target was re-enabled by sync")
 	}
 	if !xianEn {
 		t.Errorf("operator-enabled city target was disabled by sync")
 	}
 
 	st := syncer.Status()
-	if st.LastSyncAt == nil || st.LastError != "" || st.ProvinceCount != 6 || st.CityCount != 2 {
+	if st.LastSyncAt == nil || st.LastError != "" || st.ProvinceCount != 6 || st.CityCount != 2 || st.OverseasCount != len(builtinOverseasTargets) {
 		t.Errorf("unexpected sync status: %+v", st)
 	}
 }
@@ -204,5 +211,12 @@ func TestNodeSyncer_EmptyUpstreamDoesNotWipeTargets(t *testing.T) {
 	}
 	if syncer.Status().LastError == "" {
 		t.Error("expected LastError to be populated")
+	}
+	// Built-in overseas anchors should still be seeded as fallback even when
+	// zstaticcdn.com fails.
+	var overseasCount int
+	_ = db.Get(&overseasCount, `SELECT COUNT(*) FROM netquality_targets WHERE source='builtin' AND isp='overseas' AND enabled=true`)
+	if overseasCount != len(builtinOverseasTargets) {
+		t.Errorf("fallback overseas targets = %d, want %d", overseasCount, len(builtinOverseasTargets))
 	}
 }

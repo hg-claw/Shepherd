@@ -16,6 +16,7 @@ import {
 import InboundDialog from './InboundDialog'
 import BulkRelayDialog from './BulkRelayDialog'
 import { useServers } from '@/api/servers'
+import { effectiveServerEntries, formatURLHost } from '@/lib/entryIPs'
 
 // All 18 protocols that have share-URL builders implemented.
 // snell-v5/snell-v6 are intentionally excluded — there is no de-facto
@@ -43,9 +44,11 @@ const SINGBOX_URL_PROTOCOLS = new Set([
   'shadowsocks-2022',
 ])
 
-function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string | null {
+function buildSingboxShareURL(inbound: SingboxInbound, hostname: string, entryLabel?: string): string | null {
   if (!hostname || !inbound.port) return null
-  const label = encodeURIComponent(`${inbound.server_name}/${inbound.tag}`)
+  const urlHost = formatURLHost(hostname)
+  const displayName = `${inbound.server_name}/${inbound.tag}${entryLabel ? ` - ${entryLabel}` : ''}`
+  const label = encodeURIComponent(displayName)
   const p = inbound.protocol
 
   // ── VLESS family ────────────────────────────────────────────────────────────
@@ -61,7 +64,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
       type: 'tcp',
       flow: 'xtls-rprx-vision',
     })
-    return `vless://${inbound.uuid}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `vless://${inbound.uuid}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   if (p === 'vless-ws-tls' || p === 'vless-h2-tls' || p === 'vless-httpupgrade-tls') {
@@ -80,7 +83,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
       path: inbound.transport_path || '/',
       host: inbound.transport_host ?? '',
     })
-    return `vless://${inbound.uuid}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `vless://${inbound.uuid}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   // ── VMess family ─────────────────────────────────────────────────────────────
@@ -98,7 +101,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
     const tlsProtos = new Set(['vmess-ws-tls', 'vmess-h2-tls', 'vmess-httpupgrade-tls'])
     const obj = {
       v: '2',
-      ps: `${inbound.server_name}/${inbound.tag}`,
+      ps: displayName,
       add: hostname,
       port: String(inbound.port),
       id: inbound.uuid,
@@ -134,7 +137,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
       q.set('host', inbound.transport_host ?? '')
     }
     const password = encodeURIComponent(inbound.password)
-    return `trojan://${password}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `trojan://${password}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   // ── Single protocols ─────────────────────────────────────────────────────────
@@ -142,7 +145,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
     if (!inbound.password || !inbound.sni) return null
     const q = new URLSearchParams({ sni: inbound.sni, insecure: '0' })
     const password = encodeURIComponent(inbound.password)
-    return `hysteria2://${password}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `hysteria2://${password}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   if (p === 'tuic-v5') {
@@ -153,7 +156,7 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
       sni: inbound.sni,
     })
     const password = encodeURIComponent(inbound.password)
-    return `tuic://${inbound.uuid}:${password}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `tuic://${inbound.uuid}:${password}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   if (p === 'anytls') {
@@ -161,13 +164,13 @@ function buildSingboxShareURL(inbound: SingboxInbound, hostname: string): string
     const q = new URLSearchParams({ insecure: '0' })
     if (inbound.sni) q.set('sni', inbound.sni)
     const password = encodeURIComponent(inbound.password)
-    return `anytls://${password}@${hostname}:${inbound.port}?${q.toString()}#${label}`
+    return `anytls://${password}@${urlHost}:${inbound.port}?${q.toString()}#${label}`
   }
 
   if (p === 'shadowsocks-2022') {
     if (!inbound.ss_method || !inbound.ss_password) return null
     const userinfo = btoa(`${inbound.ss_method}:${inbound.ss_password}`).replace(/=/g, '')
-    return `ss://${userinfo}@${hostname}:${inbound.port}#${label}`
+    return `ss://${userinfo}@${urlHost}:${inbound.port}#${label}`
   }
 
   return null
@@ -307,14 +310,22 @@ export default function InboundsTab() {
         const inbounds = groups.get(s.id) ?? []
         const host = hostByServer.get(s.id)
         const hostname = s.ssh_host?.Valid ? s.ssh_host.String : ''
+        const entries = effectiveServerEntries(s)
         return (
           <div key={s.id} className="rounded-lg border bg-elev overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b bg-background/40">
-              <div className="text-sm font-mono">
+              <div className="text-sm font-mono flex flex-wrap items-center gap-y-1">
                 <span className="font-medium">{s.name}</span>
                 <span className="text-fg-dim ml-2">
                   {hostname || '—'}
                 </span>
+                {entries.length > 1 && (
+                  <span className="ml-2">
+                    <Pill kind="neutral">
+                      {t('server.entry_ips.count_badge', '{{n}} entries', { n: entries.length })}
+                    </Pill>
+                  </span>
+                )}
                 {host && (
                   <span className="text-fg-dim ml-3">
                     <VersionInline serverID={s.id} current={host?.deployed_version ?? null} />
@@ -369,11 +380,16 @@ export default function InboundsTab() {
                       urlSource = { ...landing, port: i.port }
                     }
                   }
-                  const shareURL = buildSingboxShareURL(urlSource, hostname)
+                  const shareURLs = entries
+                    .map((e) => buildSingboxShareURL(urlSource, e.host, e.label))
+                    .filter((u): u is string => Boolean(u))
+                  const shareText = shareURLs.length > 0 ? shareURLs.join('\n') : null
                   const urlSupported = SINGBOX_URL_PROTOCOLS.has(i.protocol)
-                  const canCopyURL = urlSupported && !!shareURL
+                  const canCopyURL = urlSupported && !!shareText
                   const copyTitle = canCopyURL
-                    ? t('singbox.inbounds.copy_url_title', 'Copy share URL')
+                    ? shareURLs.length > 1
+                      ? t('singbox.inbounds.copy_all_urls_title', 'Copy {{n}} entry URLs', { n: shareURLs.length })
+                      : t('singbox.inbounds.copy_url_title', 'Copy share URL')
                     : urlSupported
                     ? t('singbox.inbounds.copy_url_missing_fields', 'cannot build URL — missing fields')
                     : t('singbox.inbounds.copy_url_unsupported', 'client URL not yet supported for this protocol')
@@ -433,9 +449,16 @@ export default function InboundsTab() {
                           disabled={!canCopyURL}
                           title={copyTitle}
                           onClick={async () => {
-                            if (!shareURL) return
-                            try { await copyText(shareURL); toast('success', t('singbox.inbounds.copy_url_copied_toast', 'Share URL copied')) }
-                            catch (e) { toast('error', String((e as Error)?.message ?? e)) }
+                            if (!shareText) return
+                            try {
+                              await copyText(shareText)
+                              toast(
+                                'success',
+                                shareURLs.length > 1
+                                  ? t('server.entry_ips.copied_multi_toast', 'Copied {{n}} entry URLs', { n: shareURLs.length })
+                                  : t('singbox.inbounds.copy_url_copied_toast', 'Share URL copied'),
+                              )
+                            } catch (e) { toast('error', String((e as Error)?.message ?? e)) }
                           }}>
                           {t('singbox.inbounds.copy_url_button', 'Copy URL')}
                         </Button>

@@ -467,7 +467,7 @@ function NetworkHeroPanel({
         sums[nq.isp] = cur
       }
     }
-    return (['telecom', 'unicom', 'mobile'] as const)
+    return (['telecom', 'unicom', 'mobile', 'overseas'] as const)
       .filter((k) => sums[k]?.n > 0)
       .map((k) => ({ isp: k, ms: Math.round(sums[k].sum / sums[k].n) }))
   }, [online])

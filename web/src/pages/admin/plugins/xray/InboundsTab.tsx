@@ -17,6 +17,7 @@ import {
   type XrayInbound, type PluginHost,
 } from '@/api/plugins'
 import { useServers } from '@/api/servers'
+import { effectiveServerEntries, formatURLHost } from '@/lib/entryIPs'
 
 export default function InboundsTab() {
   const { t } = useTranslation()
@@ -144,14 +145,22 @@ export default function InboundsTab() {
       {!inboundsQ.isLoading && (serversQ.data ?? []).map((s) => {
         const inbounds = groups.get(s.id) ?? []
         const host = hostByServer.get(s.id)
+        const entries = effectiveServerEntries(s)
         return (
           <div key={s.id} className="rounded-lg border bg-elev overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b bg-background/40">
-              <div className="text-sm font-mono">
+              <div className="text-sm font-mono flex flex-wrap items-center gap-y-1">
                 <span className="font-medium">{s.name}</span>
                 <span className="text-fg-dim ml-2">
                   {s.ssh_host?.Valid ? s.ssh_host.String : '—'}
                 </span>
+                {entries.length > 1 && (
+                  <span className="ml-2">
+                    <Pill kind="neutral">
+                      {t('server.entry_ips.count_badge', '{{n}} entries', { n: entries.length })}
+                    </Pill>
+                  </span>
+                )}
                 {host && (
                   <span className="text-fg-dim ml-3"><VersionInline serverID={s.id} current={host?.deployed_version ?? null} /></span>
                 )}
@@ -182,14 +191,22 @@ export default function InboundsTab() {
                 {inbounds.map((i) => {
                   const dep = dependentsByLandingID.get(i.id) ?? 0
                   const isLanding = i.role === 'landing'
-                  const hostname = s.ssh_host?.Valid ? s.ssh_host.String : ''
-                  const shareURL = hostname && i.uuid && i.public_key && i.sni
-                    ? buildShareURL({
-                        inbound: 'vless-reality',
-                        port: i.port, uuid: i.uuid, sni: i.sni,
-                        publicKey: i.public_key, shortID: i.short_id,
-                      }, hostname, `${s.name}/${i.tag}`)
-                    : null
+                  const shareURLs = i.uuid && i.public_key && i.sni
+                    ? entries
+                        .map((e) =>
+                          buildShareURL(
+                            {
+                              inbound: 'vless-reality',
+                              port: i.port, uuid: i.uuid!, sni: i.sni!,
+                              publicKey: i.public_key!, shortID: i.short_id,
+                            },
+                            formatURLHost(e.host),
+                            `${s.name}/${i.tag}${e.label ? ` - ${e.label}` : ''}`,
+                          ),
+                        )
+                        .filter((u): u is string => Boolean(u))
+                    : []
+                  const shareText = shareURLs.length > 0 ? shareURLs.join('\n') : null
                   const isActive = activeMap.get(i.tag) === true
                   return (
                     <TableRow key={i.id}>
@@ -217,12 +234,19 @@ export default function InboundsTab() {
                       <TableCell className="font-mono text-sm text-muted-foreground">{i.alias || '—'}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">
                         <Button size="xs" variant="ghost"
-                          disabled={!shareURL}
-                          title={shareURL ? t('xray.inbounds.copy_url_title', 'Copy share URL') : t('xray.inbounds.copy_url_disabled_title', 'cannot build URL')}
+                          disabled={!shareText}
+                          title={shareText ? t('xray.inbounds.copy_url_title', 'Copy share URL') : t('xray.inbounds.copy_url_disabled_title', 'cannot build URL')}
                           onClick={async () => {
-                            if (!shareURL) return
-                            try { await copyText(shareURL); toast('success', t('xray.inbounds.copy_url_copied_toast', 'Share URL copied')) }
-                            catch (e) { toast('error', String((e as Error)?.message ?? e)) }
+                            if (!shareText) return
+                            try {
+                              await copyText(shareText)
+                              toast(
+                                'success',
+                                shareURLs.length > 1
+                                  ? t('server.entry_ips.copied_multi_toast', 'Copied {{n}} entry URLs', { n: shareURLs.length })
+                                  : t('xray.inbounds.copy_url_copied_toast', 'Share URL copied'),
+                              )
+                            } catch (e) { toast('error', String((e as Error)?.message ?? e)) }
                           }}>
                           {t('xray.inbounds.copy_url_button', 'Copy URL')}
                         </Button>

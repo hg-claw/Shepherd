@@ -30,14 +30,18 @@ const ISP_LABEL_FALLBACK: Record<NetqualityISP, string> = {
   overseas: 'Overseas',
 }
 
-type TargetFilter = 'all' | 'enabled' | 'province' | 'city' | 'custom'
+type TargetFilter = 'all' | 'enabled' | 'province' | 'city' | 'overseas' | 'custom'
+
+function isOverseasBuiltin(t: NetqualityTarget): boolean {
+  return t.source === 'builtin' && t.isp === 'overseas'
+}
 
 function isCityNode(t: NetqualityTarget): boolean {
-  return t.source === 'builtin' && t.region.includes('·')
+  return t.source === 'builtin' && t.isp !== 'overseas' && t.region.includes('·')
 }
 
 function isProvinceNode(t: NetqualityTarget): boolean {
-  return t.source === 'builtin' && !t.region.includes('·')
+  return t.source === 'builtin' && t.isp !== 'overseas' && !t.region.includes('·')
 }
 
 export default function TargetsTab() {
@@ -99,14 +103,16 @@ export default function TargetsTab() {
     let enabled = 0
     let province = 0
     let city = 0
+    let overseas = 0
     let custom = 0
     for (const tg of allTargets) {
       if (tg.enabled) enabled++
+      if (tg.isp === 'overseas') overseas++
       if (tg.source === 'custom') custom++
       else if (isCityNode(tg)) city++
-      else province++
+      else if (isProvinceNode(tg)) province++
     }
-    return { all: allTargets.length, enabled, province, city, custom }
+    return { all: allTargets.length, enabled, province, city, overseas, custom }
   }, [allTargets])
 
   const filtered = useMemo(() => {
@@ -115,6 +121,7 @@ export default function TargetsTab() {
       if (filter === 'enabled' && !tg.enabled) return false
       if (filter === 'province' && !isProvinceNode(tg)) return false
       if (filter === 'city' && !isCityNode(tg)) return false
+      if (filter === 'overseas' && tg.isp !== 'overseas') return false
       if (filter === 'custom' && tg.source !== 'custom') return false
       if (q) {
         return (
@@ -154,6 +161,7 @@ export default function TargetsTab() {
     { id: 'enabled', label: t('netquality.targets.filter_enabled', 'Enabled'), count: counts.enabled },
     { id: 'province', label: t('netquality.targets.filter_province', 'Province'), count: counts.province },
     { id: 'city', label: t('netquality.targets.filter_city', 'City'), count: counts.city },
+    { id: 'overseas', label: t('netquality.targets.filter_overseas', 'Overseas'), count: counts.overseas },
     { id: 'custom', label: t('netquality.targets.filter_custom', 'Custom'), count: counts.custom },
     { id: 'all', label: t('netquality.targets.filter_all', 'All'), count: counts.all },
   ]
@@ -292,9 +300,11 @@ export default function TargetsTab() {
                     <TableCell>
                       <Pill kind={target.source === 'builtin' ? 'neutral' : 'ok'}>
                         {target.source === 'builtin'
-                          ? isCityNode(target)
-                            ? t('netquality.targets.source_city', 'zstatic · city')
-                            : t('netquality.targets.source_province', 'zstatic')
+                          ? isOverseasBuiltin(target)
+                            ? t('netquality.targets.source_overseas', 'builtin')
+                            : isCityNode(target)
+                              ? t('netquality.targets.source_city', 'zstatic · city')
+                              : t('netquality.targets.source_province', 'zstatic')
                           : 'custom'}
                       </Pill>
                     </TableCell>

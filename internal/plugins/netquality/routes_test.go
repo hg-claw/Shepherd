@@ -41,7 +41,8 @@ func setupForRoutes(t *testing.T) (*Plugin, *collectMux) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reconcileSyncedTargets(context.Background(), db, targets, time.Now().UTC()); err != nil {
+	allTargets := append(targets, builtinOverseasTargets...)
+	if _, err := reconcileSyncedTargets(context.Background(), db, allTargets, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	// Insert one server row so /hosts upsert FK resolves.
@@ -54,9 +55,9 @@ func setupForRoutes(t *testing.T) (*Plugin, *collectMux) {
 	return p, mux
 }
 
-const (
-	sampleTotalTargets   = 8 // 6 province + 2 city
-	sampleEnabledTargets = 6 // province nodes enabled by default
+var (
+	sampleTotalTargets   = 8 + len(builtinOverseasTargets) // 6 province + 2 city + built-in overseas
+	sampleEnabledTargets = 6 + len(builtinOverseasTargets) // province + built-in overseas enabled by default
 )
 
 func TestRoutes_ListTargets_ReturnsSyncedCatalog(t *testing.T) {
@@ -94,7 +95,7 @@ func TestRoutes_SyncTargetsAndStatus(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.TotalCount != sampleTotalTargets || res.ProvinceCount != sampleEnabledTargets {
+	if res.TotalCount != sampleTotalTargets || res.ProvinceCount != 6 || res.OverseasCount != len(builtinOverseasTargets) {
 		t.Errorf("unexpected sync result: %+v", res)
 	}
 

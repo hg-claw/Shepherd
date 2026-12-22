@@ -57,13 +57,15 @@ type syncedTarget struct {
 	DefaultEnabled bool   // province nodes enabled by default; city nodes opt-in
 }
 
-// SyncResult summarizes one completed sync against zstaticcdn.com.
+// SyncResult summarizes one completed sync against zstaticcdn.com plus
+// built-in overseas anchors.
 type SyncResult struct {
 	Added             int       `json:"added"`
 	Updated           int       `json:"updated"`
 	Retired           int       `json:"retired"`
 	ProvinceCount     int       `json:"province_count"`
 	CityCount         int       `json:"city_count"`
+	OverseasCount     int       `json:"overseas_count"`
 	TotalCount        int       `json:"total_count"`
 	UpstreamUpdatedAt string    `json:"upstream_updated_at,omitempty"`
 	SyncedAt          time.Time `json:"synced_at"`
@@ -79,6 +81,7 @@ type SyncStatus struct {
 	UpstreamUpdatedAt string     `json:"upstream_updated_at,omitempty"`
 	ProvinceCount     int        `json:"province_count"`
 	CityCount         int        `json:"city_count"`
+	OverseasCount     int        `json:"overseas_count"`
 	TotalCount        int        `json:"total_count"`
 	LastError         string     `json:"last_error,omitempty"`
 }
@@ -200,16 +203,25 @@ func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
 		s.statMu.Unlock()
 	}()
 
+	now := s.now()
 	targets, provCount, cityCount, upstreamUpdatedAt, err := FetchZstaticNodes(ctx, s.httpClient(), s.endpoint())
 	if err != nil {
+		// Ensure built-in overseas anchors still exist even when zstaticcdn.com
+		// is temporarily unreachable.
+		_ = seedOverseasTargets(ctx, db, now)
 		s.statMu.Lock()
 		s.status.LastError = err.Error()
 		s.statMu.Unlock()
 		return SyncResult{}, err
 	}
 
-	now := s.now()
-	res, err := reconcileSyncedTargets(ctx, db, targets, now)
+	// Merge built-in overseas anchors alongside zstaticcdn's mainland CN nodes
+	// so overseas probes are preserved across every sync and never retired.
+	allTargets := make([]syncedTarget, 0, len(targets)+len(builtinOverseasTargets))
+	allTargets = append(allTargets, targets...)
+	allTargets = append(allTargets, builtinOverseasTargets...)
+
+	res, err := reconcileSyncedTargets(ctx, db, allTargets, now)
 	if err != nil {
 		s.statMu.Lock()
 		s.status.LastError = err.Error()
@@ -218,7 +230,8 @@ func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
 	}
 	res.ProvinceCount = provCount
 	res.CityCount = cityCount
-	res.TotalCount = len(targets)
+	res.OverseasCount = len(builtinOverseasTargets)
+	res.TotalCount = len(allTargets)
 	res.UpstreamUpdatedAt = upstreamUpdatedAt
 	res.SyncedAt = now
 
@@ -228,15 +241,16 @@ func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
 	s.status.UpstreamUpdatedAt = upstreamUpdatedAt
 	s.status.ProvinceCount = provCount
 	s.status.CityCount = cityCount
-	s.status.TotalCount = len(targets)
+	s.status.OverseasCount = len(builtinOverseasTargets)
+	s.status.TotalCount = len(allTargets)
 	s.status.LastError = ""
 	s.statMu.Unlock()
 
 	if res.Added > 0 || res.Updated > 0 || res.Retired > 0 {
 		pushAllEnabledHostsWith(ctx, db, hubSend)
 	}
-	log.Printf("netquality zstatic sync: total=%d (province=%d city=%d) added=%d updated=%d retired=%d",
-		res.TotalCount, res.ProvinceCount, res.CityCount, res.Added, res.Updated, res.Retired)
+	log.Printf("netquality zstatic sync: total=%d (province=%d city=%d overseas=%d) added=%d updated=%d retired=%d",
+		res.TotalCount, res.ProvinceCount, res.CityCount, res.OverseasCount, res.Added, res.Updated, res.Retired)
 	return res, nil
 }
 

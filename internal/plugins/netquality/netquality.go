@@ -64,10 +64,13 @@ func DefaultSyncer(
 	return s
 }
 
-// OnEnable triggers an asynchronous initial sync from zstaticcdn.com so
-// enabling the plugin or booting the server is never blocked by slow upstream
-// DNS/HTTP. Transient failures are logged and retried periodically.
-func (p *Plugin) OnEnable(_ context.Context, deps plugins.Deps) error {
+// OnEnable seeds built-in overseas anchors immediately and triggers an
+// asynchronous initial sync from zstaticcdn.com so enabling the plugin or
+// booting the server is never blocked by slow upstream DNS/HTTP.
+func (p *Plugin) OnEnable(ctx context.Context, deps plugins.Deps) error {
+	if err := seedOverseasTargets(ctx, deps.DB, time.Now().UTC()); err != nil {
+		log.Printf("netquality OnEnable: seed overseas targets: %v", err)
+	}
 	p.syncMu.Lock()
 	if p.syncer == nil {
 		p.syncer = &NodeSyncer{}

@@ -179,12 +179,13 @@ func (a *ServersAPI) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchReq struct {
-	Name         *string `json:"name"`
-	PublicAlias  *string `json:"public_alias"`
-	PublicGroup  *string `json:"public_group"`
-	CountryCode  *string `json:"country_code"`
-	ShowOnPublic *bool   `json:"show_on_public"`
-	SSHHost      *string `json:"ssh_host"`
+	Name         *string              `json:"name"`
+	PublicAlias  *string              `json:"public_alias"`
+	PublicGroup  *string              `json:"public_group"`
+	CountryCode  *string              `json:"country_code"`
+	ShowOnPublic *bool                `json:"show_on_public"`
+	SSHHost      *string              `json:"ssh_host"`
+	EntryIPs     *[]serversvc.EntryIP `json:"entry_ips"`
 }
 
 func (a *ServersAPI) Patch(w http.ResponseWriter, r *http.Request) {
@@ -198,9 +199,16 @@ func (a *ServersAPI) Patch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "bad json")
 		return
 	}
+	if in.EntryIPs != nil {
+		if _, err := serversvc.NormalizeEntryIPs(*in.EntryIPs); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+	}
 	srv, err := a.Servers.Patch(r.Context(), id, serversvc.PatchInput{
 		Name: in.Name, PublicAlias: in.PublicAlias, PublicGroup: in.PublicGroup,
 		CountryCode: in.CountryCode, ShowOnPublic: in.ShowOnPublic, SSHHost: in.SSHHost,
+		EntryIPs: in.EntryIPs,
 	})
 	if errors.Is(err, serversvc.ErrNotFound) {
 		writeError(w, 404, "not found")

@@ -10,10 +10,11 @@ import { copyText } from '@/lib/clipboard'
 import InboundDialog from './InboundDialog'
 import { listMieruInbounds, deleteMieruInbound, listPluginHosts, type MieruInbound } from '@/api/plugins'
 import { useServers } from '@/api/servers'
+import { effectiveServerEntries, formatURLHost } from '@/lib/entryIPs'
 
-function shareURL(i: MieruInbound, host: string): string {
+function shareURL(i: MieruInbound, host: string, entryLabel?: string): string {
   const q = new URLSearchParams({
-    profile: 'default',
+    profile: entryLabel || 'default',
     mtu: String(i.mtu || 1400),
     multiplexing: i.multiplexing || 'MULTIPLEXING_OFF',
     'handshake-mode': i.handshake_mode || 'HANDSHAKE_NO_WAIT',
@@ -26,7 +27,7 @@ function shareURL(i: MieruInbound, host: string): string {
   }
   const user = encodeURIComponent(i.username)
   const pass = encodeURIComponent(i.password)
-  return `mierus://${user}:${pass}@${host}?${q.toString()}`
+  return `mierus://${user}:${pass}@${formatURLHost(host)}?${q.toString()}`
 }
 
 export default function InboundsTab() {
@@ -72,12 +73,17 @@ export default function InboundsTab() {
       </div>
       {servers.map((s) => {
         const rows = groups.get(s.id) ?? []
-        const host = s.ssh_host?.Valid ? s.ssh_host.String : ''
+        const entries = effectiveServerEntries(s)
         const status = hostByServer.get(s.id)
         return (
           <div key={s.id} className="space-y-2">
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-medium">{s.name}</h3>
+              {entries.length > 1 && (
+                <Pill kind="neutral">
+                  {t('server.entry_ips.count_badge', '{{n}} entries', { n: entries.length })}
+                </Pill>
+              )}
               {status && <Pill kind={status === 'running' ? 'ok' : 'neutral'}>{status}</Pill>}
               <Button size="xs" variant="outline" onClick={() => setDialog({ kind: 'new', serverID: s.id })}>+</Button>
             </div>
@@ -101,8 +107,16 @@ export default function InboundsTab() {
                     <TableCell>
                       <span className="inline-flex gap-1">
                         <Button size="xs" variant="ghost" onClick={() => {
-                          if (!host) { toast('error', 'no host'); return }
-                          copyText(shareURL(i, host)).then(() => toast('success', 'Copied mierus://'))
+                          if (entries.length === 0) { toast('error', 'no host'); return }
+                          const urls = entries.map((e) => shareURL(i, e.host, e.label))
+                          copyText(urls.join('\n')).then(() =>
+                            toast(
+                              'success',
+                              urls.length > 1
+                                ? t('server.entry_ips.copied_multi_toast', 'Copied {{n}} entry URLs', { n: urls.length })
+                                : 'Copied mierus://',
+                            ),
+                          )
                         }}>Copy URL</Button>
                         <Button size="xs" variant="ghost" onClick={() => setDialog({ kind: 'edit', inbound: i })}>Edit</Button>
                         <Button size="xs" variant="ghost" onClick={() => setPendingDelete(i)}>Delete</Button>

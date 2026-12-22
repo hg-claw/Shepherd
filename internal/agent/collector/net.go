@@ -1,13 +1,14 @@
 package collector
 
 import (
+	"net"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hg-claw/Shepherd/internal/agentapi"
-	"github.com/shirou/gopsutil/v3/net"
+	psnet "github.com/shirou/gopsutil/v3/net"
 )
 
 // isPhysicalIface reports whether name is a real uplink interface (not loopback
@@ -15,10 +16,16 @@ import (
 // use this so container/VPN bytes aren't double-counted (counted on both the
 // virtual device and the physical NIC).
 func isPhysicalIface(name string) bool {
-	if name == "lo" {
+	if name == "lo" || name == "lo0" {
 		return false
 	}
-	for _, p := range []string{"docker", "veth", "br-", "wg", "tun", "tap"} {
+	for _, p := range []string{
+		"docker", "veth", "br-", "wg", "tun", "tap",
+		"tailscale", "podman", "cni", "flannel", "cilium", "cali",
+		"virbr", "utun", "zt", "lxc", "lxdbr", "incusbr", "kube-ipvs",
+		"dummy", "sit", "gre", "ip6tnl", "vxlan", "geneve",
+		"awdl", "llw", "anpi", "gif", "stf", "bridge",
+	} {
 		if strings.HasPrefix(name, p) {
 			return false
 		}
@@ -27,7 +34,7 @@ func isPhysicalIface(name string) bool {
 }
 
 // sumPhysical sums recv/sent bytes across physical interfaces only.
-func sumPhysical(stats []net.IOCountersStat) (rx, tx uint64) {
+func sumPhysical(stats []psnet.IOCountersStat) (rx, tx uint64) {
 	for _, s := range stats {
 		if !isPhysicalIface(s.Name) {
 			continue
@@ -38,6 +45,26 @@ func sumPhysical(stats []net.IOCountersStat) (rx, tx uint64) {
 	return rx, tx
 }
 
+// activeUpIfaces returns the set of non-loopback interfaces currently flagged
+// UP. Returns nil if the OS query fails (caller falls back to name filtering).
+func activeUpIfaces() map[string]struct{} {
+	ifaces, err := net.Interfaces()
+	if err != nil || len(ifaces) == 0 {
+		return nil
+	}
+	up := make(map[string]struct{}, len(ifaces))
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		up[ifc.Name] = struct{}{}
+	}
+	return up
+}
+
 type ifacePrev struct {
 	rx uint64
 	tx uint64
@@ -45,8 +72,6 @@ type ifacePrev struct {
 
 type NetMeter struct {
 	mu          sync.Mutex
-	prevRx      uint64
-	prevTx      uint64
 	prevByIface map[string]ifacePrev
 	prevTS      time.Time
 	primed      bool
@@ -54,30 +79,40 @@ type NetMeter struct {
 
 // Sample returns the rx/tx bytes-per-second AND the exact per-interval byte
 // delta since the last call, summed across physical interfaces. The first call
-// primes counters and returns ok=false. On counter reset/wrap it re-primes and
-// returns ok=false (caller drops the tick — no spurious accumulation).
+// primes counters and returns ok=false.
 func (m *NetMeter) Sample() (rxBps, txBps, rxBytes, txBytes int64, ok bool) {
 	rxBps, txBps, rxBytes, txBytes, _, ok = m.SampleWithIfaces()
 	return rxBps, txBps, rxBytes, txBytes, ok
 }
 
 // SampleWithIfaces behaves like Sample and additionally returns per-NIC live
-// rates and cumulative byte counters for every physical interface, sorted by
-// interface name.
+// rates and cumulative byte counters for every active physical interface,
+// sorted by interface name.
 func (m *NetMeter) SampleWithIfaces() (rxBps, txBps, rxBytes, txBytes int64, ifaces []agentapi.NetIface, ok bool) {
-	stats, err := net.IOCounters(true)
+	stats, err := psnet.IOCounters(true)
 	if err != nil {
 		return 0, 0, 0, 0, nil, false
+	}
+	if up := activeUpIfaces(); up != nil {
+		filtered := make([]psnet.IOCountersStat, 0, len(stats))
+		for _, s := range stats {
+			if _, ok := up[s.Name]; ok {
+				filtered = append(filtered, s)
+			}
+		}
+		stats = filtered
 	}
 	return m.sampleStats(stats, time.Now())
 }
 
 // sampleStats is the pure, clock-injected core of SampleWithIfaces.
-func (m *NetMeter) sampleStats(stats []net.IOCountersStat, now time.Time) (rxBps, txBps, rxBytes, txBytes int64, ifaces []agentapi.NetIface, ok bool) {
+// Aggregate deltas are computed by summing per-interface deltas (never by
+// subtracting aggregate totals) so NIC hotplug, removal, or counter reset on
+// one interface cannot inject spurious spikes or corrupt cumulative traffic.
+func (m *NetMeter) sampleStats(stats []psnet.IOCountersStat, now time.Time) (rxBps, txBps, rxBytes, txBytes int64, ifaces []agentapi.NetIface, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	rx, tx := sumPhysical(stats)
 	curByIface := make(map[string]ifacePrev, len(stats))
 	for _, s := range stats {
 		if !isPhysicalIface(s.Name) {
@@ -87,38 +122,38 @@ func (m *NetMeter) sampleStats(stats []net.IOCountersStat, now time.Time) (rxBps
 	}
 
 	if !m.primed {
-		m.prevRx, m.prevTx, m.prevByIface, m.prevTS, m.primed = rx, tx, curByIface, now, true
+		m.prevByIface, m.prevTS, m.primed = curByIface, now, true
 		return 0, 0, 0, 0, nil, false
 	}
 	dt := now.Sub(m.prevTS).Seconds()
 	if dt <= 0 {
 		return 0, 0, 0, 0, nil, false
 	}
-	if rx < m.prevRx || tx < m.prevTx {
-		m.prevRx, m.prevTx, m.prevByIface, m.prevTS = rx, tx, curByIface, now
-		return 0, 0, 0, 0, nil, false
-	}
 
-	dRx := rx - m.prevRx
-	dTx := tx - m.prevTx
-
+	var totalDRx, totalDTx uint64
 	ifaces = make([]agentapi.NetIface, 0, len(curByIface))
 	for name, cur := range curByIface {
-		var iRxBps, iTxBps int64
-		if prev, had := m.prevByIface[name]; had && cur.rx >= prev.rx && cur.tx >= prev.tx {
-			iRxBps = int64(float64(cur.rx-prev.rx) / dt)
-			iTxBps = int64(float64(cur.tx-prev.tx) / dt)
+		var dRx, dTx uint64
+		if prev, had := m.prevByIface[name]; had {
+			if cur.rx >= prev.rx {
+				dRx = cur.rx - prev.rx
+			}
+			if cur.tx >= prev.tx {
+				dTx = cur.tx - prev.tx
+			}
 		}
+		totalDRx += dRx
+		totalDTx += dTx
 		ifaces = append(ifaces, agentapi.NetIface{
 			Name:    name,
-			RxBps:   iRxBps,
-			TxBps:   iTxBps,
+			RxBps:   int64(float64(dRx) / dt),
+			TxBps:   int64(float64(dTx) / dt),
 			RxBytes: cur.rx,
 			TxBytes: cur.tx,
 		})
 	}
 	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].Name < ifaces[j].Name })
 
-	m.prevRx, m.prevTx, m.prevByIface, m.prevTS = rx, tx, curByIface, now
-	return int64(float64(dRx) / dt), int64(float64(dTx) / dt), int64(dRx), int64(dTx), ifaces, true
+	m.prevByIface, m.prevTS = curByIface, now
+	return int64(float64(totalDRx) / dt), int64(float64(totalDTx) / dt), int64(totalDRx), int64(totalDTx), ifaces, true
 }

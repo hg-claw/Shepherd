@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, useMemo } from 'react'
+import { cn } from '@/lib/utils'
 
-type Series = { name: string; values: { ts: string; v: number }[]; color?: string }
+type SeriesPoint = { ts: string; v: number | null }
+type Series = { name: string; values: SeriesPoint[]; color?: string }
 
 type Props = {
   height?: number
@@ -18,6 +20,26 @@ const DEFAULT_PALETTE = [
   'hsl(var(--chart-3))',
   'hsl(var(--chart-4))',
 ]
+
+function formatAxisTime(ms: number, showDate: boolean): string {
+  const d = new Date(ms)
+  if (showDate) {
+    return d.toLocaleDateString([], { month: 'numeric', day: 'numeric' }) +
+      ' ' +
+      d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function formatTooltipTime(iso: string, showDate: boolean): string {
+  const d = new Date(iso)
+  if (showDate) {
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) +
+      ' ' +
+      d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  }
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
 
 export function TimeSeriesChart({
   height = 140,
@@ -47,19 +69,36 @@ export function TimeSeriesChart({
     return () => ro.disconnect()
   }, [])
 
-  const { min, max, span, tMin, tMax, tSpan } = useMemo(() => {
-    const allValues = series.flatMap((s) => s.values.map((p) => p.v))
+  const { min, max, span, tMin, tMax, tSpan, validCount } = useMemo(() => {
+    const allValues: number[] = []
+    const allTs: number[] = []
+    for (const s of series) {
+      for (const p of s.values) {
+        if (p.v != null && Number.isFinite(p.v)) {
+          allValues.push(p.v)
+          allTs.push(+new Date(p.ts))
+        }
+      }
+    }
     const mn = yMin ?? (allValues.length ? Math.min(...allValues) : 0)
     const mx = yMax ?? (allValues.length ? Math.max(...allValues) : 1)
-    const allTs = series.flatMap((s) => s.values.map((p) => +new Date(p.ts)))
     const tmn = allTs.length ? Math.min(...allTs) : 0
     const tmx = allTs.length ? Math.max(...allTs) : 1
-    return { min: mn, max: mx, span: mx - mn || 1, tMin: tmn, tMax: tmx, tSpan: tmx - tmn || 1 }
+    return {
+      min: mn,
+      max: mx,
+      span: mx - mn || 1,
+      tMin: tmn,
+      tMax: tmx,
+      tSpan: tmx - tmn || 1,
+      validCount: allValues.length,
+    }
   }, [series, yMin, yMax])
 
-  const pad = { l: 46, r: 10, t: 10, b: 22 }
+  const pad = { l: 56, r: 10, t: 10, b: 22 }
   const innerW = Math.max(0, width - pad.l - pad.r)
   const innerH = height - pad.t - pad.b
+  const showDate = tSpan > 20 * 3600 * 1000
 
   const x = (ts: string) => pad.l + ((+new Date(ts) - tMin) / tSpan) * innerW
   const y = (v: number) => pad.t + (1 - (v - min) / span) * innerH
@@ -70,9 +109,9 @@ export function TimeSeriesChart({
   }, [min, span])
 
   const xTicks = useMemo(() => {
-    const n = 4
+    const n = showDate ? 3 : 4
     return [...Array(n + 1)].map((_, i) => tMin + (tSpan * i) / n)
-  }, [tMin, tSpan])
+  }, [tMin, tSpan, showDate])
 
   const closestPoints = useMemo(() => {
     if (hoverX == null) return null
@@ -80,11 +119,12 @@ export function TimeSeriesChart({
       let best: { ts: string; v: number } | null = null
       let bestDx = Infinity
       for (const p of s.values) {
+        if (p.v == null || !Number.isFinite(p.v)) continue
         const px = x(p.ts)
         const dx = Math.abs(px - hoverX)
         if (dx < bestDx) {
           bestDx = dx
-          best = p
+          best = { ts: p.ts, v: p.v }
         }
       }
       return {
@@ -96,30 +136,59 @@ export function TimeSeriesChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hoverX, series, width, height, min, max, tMin, tMax])
 
+  // Split series into contiguous non-null segments so outages render as gaps
+  // instead of misleading lines dropping to 0.
   const { linePaths, areaPaths } = useMemo(() => {
     const baseY = (pad.t + innerH).toFixed(1)
     const lp: (string | null)[] = []
     const ap: (string | null)[] = []
     for (const s of series) {
-      if (s.values.length < 2) {
-        lp.push(null)
-        ap.push(null)
-        continue
+      const segs: { ts: string; v: number }[][] = []
+      let cur: { ts: string; v: number }[] = []
+      for (const p of s.values) {
+        if (p.v == null || !Number.isFinite(p.v)) {
+          if (cur.length > 0) {
+            segs.push(cur)
+            cur = []
+          }
+        } else {
+          cur.push({ ts: p.ts, v: p.v })
+        }
       }
-      const line = s.values
-        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.ts).toFixed(1)} ${y(p.v).toFixed(1)}`)
-        .join(' ')
-      const firstX = x(s.values[0].ts).toFixed(1)
-      const lastX = x(s.values[s.values.length - 1].ts).toFixed(1)
-      lp.push(line)
-      ap.push(`${line} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`)
+      if (cur.length > 0) segs.push(cur)
+
+      const lineParts: string[] = []
+      const areaParts: string[] = []
+      for (const seg of segs) {
+        if (seg.length < 2) continue
+        const segLine = seg
+          .map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.ts).toFixed(1)} ${y(p.v).toFixed(1)}`)
+          .join(' ')
+        const firstX = x(seg[0].ts).toFixed(1)
+        const lastX = x(seg[seg.length - 1].ts).toFixed(1)
+        lineParts.push(segLine)
+        areaParts.push(`${segLine} L ${lastX} ${baseY} L ${firstX} ${baseY} Z`)
+      }
+      lp.push(lineParts.length > 0 ? lineParts.join(' ') : null)
+      ap.push(areaParts.length > 0 ? areaParts.join(' ') : null)
     }
     return { linePaths: lp, areaPaths: ap }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, width, height, min, max, tMin, tMax])
 
-  const hasData = series.some((s) => s.values.length >= 2)
+  const hasData = validCount >= 2
   const hoverTs = closestPoints?.find((cp) => cp.point != null)?.point?.ts
+  const tooltipLeft = hoverX != null && width > 0 && hoverX > width * 0.6
+
+  const updateHover = (clientX: number, el: SVGSVGElement) => {
+    const rect = el.getBoundingClientRect()
+    const raw = clientX - rect.left
+    if (raw < pad.l || raw > width - pad.r) {
+      setHoverX(null)
+      return
+    }
+    setHoverX(raw)
+  }
 
   return (
     <div ref={containerRef} className="relative w-full" style={{ overflow: 'hidden' }}>
@@ -127,12 +196,10 @@ export function TimeSeriesChart({
         <svg
           width={width}
           height={height}
-          style={{ display: 'block' }}
-          onMouseMove={(e) => {
-            const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect()
-            setHoverX(e.clientX - rect.left)
-          }}
-          onMouseLeave={() => setHoverX(null)}
+          style={{ display: 'block', touchAction: 'pan-y' }}
+          onPointerMove={(e) => updateHover(e.clientX, e.currentTarget)}
+          onPointerDown={(e) => updateHover(e.clientX, e.currentTarget)}
+          onPointerLeave={() => setHoverX(null)}
         >
           <defs>
             {series.map((s, idx) => {
@@ -156,16 +223,18 @@ export function TimeSeriesChart({
                 stroke="hsl(var(--border))"
                 strokeDasharray={i === 0 ? undefined : '2 3'}
               />
-              <text
-                x={pad.l - 6}
-                y={y(v) + 3}
-                fontSize={9.5}
-                textAnchor="end"
-                fill="hsl(var(--muted-foreground))"
-                className="font-mono"
-              >
-                {yFormat(v)}
-              </text>
+              {hasData && (
+                <text
+                  x={pad.l - 6}
+                  y={y(v) + 3}
+                  fontSize={9.5}
+                  textAnchor="end"
+                  fill="hsl(var(--muted-foreground))"
+                  className="font-mono"
+                >
+                  {yFormat(v)}
+                </text>
+              )}
             </g>
           ))}
 
@@ -180,7 +249,7 @@ export function TimeSeriesChart({
                 fill="hsl(var(--muted-foreground))"
                 className="font-mono"
               >
-                {new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {formatAxisTime(t, showDate)}
               </text>
             ))}
 
@@ -235,11 +304,21 @@ export function TimeSeriesChart({
           )}
         </svg>
       )}
+      {width > 0 && !hasData && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-2xs text-fg-dim">
+          —
+        </div>
+      )}
       {closestPoints && hoverX != null && hasData && (
-        <div className="pointer-events-none absolute right-2 top-2 rounded-lg border border-strong/80 bg-popover/95 backdrop-blur px-2.5 py-1.5 text-2xs font-mono shadow-md">
+        <div
+          className={cn(
+            'pointer-events-none absolute top-2 rounded-lg border border-strong/80 bg-popover/95 backdrop-blur px-2.5 py-1.5 text-2xs font-mono shadow-md',
+            tooltipLeft ? 'left-16' : 'right-2',
+          )}
+        >
           {hoverTs && (
             <div className="text-fg-dim mb-1 border-b border-border/60 pb-0.5">
-              {new Date(hoverTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+              {formatTooltipTime(hoverTs, showDate)}
             </div>
           )}
           {closestPoints.map(

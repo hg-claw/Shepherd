@@ -42,6 +42,7 @@ type WallLiveState = {
   connected: boolean
   setFrame: (id: number, rx: number, tx: number, extra?: LiveTelemetryExtra) => void
   setConnected: (b: boolean) => void
+  reset: () => void
 }
 
 // One store keyed by server_id. setFrame replaces only the changed id's value so
@@ -62,6 +63,7 @@ export const useWallLiveStore = create<WallLiveState>((set) => ({
       return { live: { ...s.live, [id]: next } }
     }),
   setConnected: (connected) => set({ connected }),
+  reset: () => set({ live: {}, connected: false }),
 }))
 
 // Opens the single public multiplexed net-live WS and writes frames into the store.
@@ -72,8 +74,11 @@ export const useWallLiveStore = create<WallLiveState>((set) => ({
 export function useWallLiveConnection(): void {
   const baseURL = useAuth((s) => s.baseURL)
   useEffect(() => {
-    if (!baseURL) return
-    const { setFrame, setConnected } = useWallLiveStore.getState()
+    const { setFrame, setConnected, reset } = useWallLiveStore.getState()
+    if (!baseURL) {
+      reset()
+      return
+    }
     let ws: WebSocket | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let stopped = false
@@ -101,7 +106,7 @@ export function useWallLiveConnection(): void {
       }
       ws.onerror = () => { ws?.close() }
       ws.onclose = () => {
-        setConnected(false)
+        reset()
         if (!stopped) { timer = setTimeout(open, backoff); backoff = Math.min(backoff * 2, 30_000) }
       }
     }
@@ -122,7 +127,8 @@ export function useWallLiveConnection(): void {
       stopped = true
       sub.remove()
       if (timer) clearTimeout(timer)
-      if (ws) { ws.onclose = null; ws.onmessage = null; ws.close() }
+      if (ws) { ws.onopen = null; ws.onerror = null; ws.onclose = null; ws.onmessage = null; ws.close() }
+      reset()
     }
   }, [baseURL])
 }

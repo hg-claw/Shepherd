@@ -65,8 +65,9 @@ type Sampler struct {
 	// Production code uses doPing below.
 	pingExec func(ctx context.Context, host string, count int, timeout time.Duration) (*probeStats, error)
 
-	mu  sync.Mutex
-	cfg agentapi.NetqualityConfig
+	mu   sync.Mutex
+	cfg  agentapi.NetqualityConfig
+	wake chan struct{}
 }
 
 // probeStats is the structured result of one ping burst. Mirrors the
@@ -85,8 +86,15 @@ type probeStats struct {
 // list disables sampling; we keep the interval value for the next push.
 func (s *Sampler) SetConfig(cfg agentapi.NetqualityConfig) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.cfg = cfg
+	ch := s.wake
+	s.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (s *Sampler) snapshot() agentapi.NetqualityConfig {
@@ -106,6 +114,13 @@ func (s *Sampler) effectiveInterval(cfg agentapi.NetqualityConfig) time.Duration
 // tick so a mid-flight SetConfig (e.g. operator bumps the interval) takes
 // effect at the next probe round rather than at the next reconnect.
 func (s *Sampler) Run(ctx context.Context) {
+	s.mu.Lock()
+	if s.wake == nil {
+		s.wake = make(chan struct{}, 1)
+	}
+	wake := s.wake
+	s.mu.Unlock()
+
 	// First tick: short delay to let the WS reader land the initial
 	// config push before we'd otherwise fire an empty-targets no-op.
 	timer := time.NewTimer(5 * time.Second)
@@ -114,6 +129,13 @@ func (s *Sampler) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 		case <-timer.C:
 		}
 		cfg := s.snapshot()
@@ -146,8 +168,13 @@ func (s *Sampler) tick(ctx context.Context, cfg agentapi.NetqualityConfig) {
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for i, tgt := range cfg.Targets {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case sem <- struct{}{}:
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(idx int, t agentapi.NetqualityTarget) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -155,6 +182,10 @@ func (s *Sampler) tick(ctx context.Context, cfg agentapi.NetqualityConfig) {
 		}(i, tgt)
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		// Never emit a cancelled round as fake 100%-loss error rows.
+		return
+	}
 
 	env, err := agentapi.Frame(agentapi.TypeNetqualityBatch, agentapi.NetqualityBatch{Samples: samples})
 	if err != nil {
@@ -292,6 +323,9 @@ func doTCPPing(ctx context.Context, host, port string, count int, timeout time.D
 		conn, err := d.DialContext(dialCtx, "tcp", dialAddr)
 		rtt := time.Since(t0)
 		dialCancel()
+		if ctx.Err() != nil {
+			break
+		}
 		sent++
 		if err == nil {
 			_ = conn.Close()

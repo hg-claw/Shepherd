@@ -26,6 +26,7 @@
     "heartbeat": "近期健康",
     "quick_inspect": "快速预览",
     "open_full_detail": "查看完整遥测详情",
+    "detail_desc": "服务器实时与历史遥测数据",
     "hero": {
       "nodes": "节点情况",
       "network": "网络情况",
@@ -65,7 +66,13 @@
     "window": "遥测窗口",
     "netquality": "网络质量",
     "interfaces": "网卡实时流量",
-    "redaction": "主机名、IP、数据中心等标识信息在公开页面已被脱敏。"
+    "redaction": "主机名、IP、数据中心等标识信息在公开页面已被脱敏。",
+    "not_found": "未找到该服务器",
+    "status_ok": "运行正常",
+    "status_warn": "负载偏高",
+    "status_err": "状态异常",
+    "status_offline": "已离线",
+    "waiting_telemetry": "等待遥测数据…"
   },
   "metric": {
     "cpu": "CPU",
@@ -107,7 +114,15 @@
     "install_done": "装机完成",
     "install_failed": "装机失败",
     "save": "保存",
+    "saving": "保存中…",
     "saved": "已保存",
+    "dashboard_sub": "舰队运行总览。",
+    "regions": "分区概览",
+    "all_hosts": "全部主机 →",
+    "online_suffix": "在线",
+    "alert_suffix": "告警",
+    "recent_activity": "近期操作",
+    "audit_log": "审计日志 →",
     "summary": {
       "total": "总数",
       "online": "在线",
@@ -128,11 +143,13 @@
     "default_telemetry_interval_seconds": "默认采样间隔（秒）",
     "tab": {
       "about": "关于",
+      "account": "账号密码",
       "storage": "存储",
       "keys": "恢复密钥",
       "security": "安全 & 沙箱",
       "audit": "审计 & 保留",
-      "appearance": "外观"
+      "appearance": "外观",
+      "traffic": "流量重置"
     },
     "appearance_hint": "主题和语言已迁移到顶部导航栏,任意页面均可切换。",
     "phase2_header": "远程运维",

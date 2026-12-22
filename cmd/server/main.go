@@ -107,10 +107,6 @@ func main() {
 	}
 	go nqRollup.Run(rootCtx)
 
-	// Periodic zstaticcdn.com node sync for the netquality plugin. Runs
-	// on startup + every 6h whenever the plugin is enabled.
-	go netqualityplugin.DefaultSyncer(d, hub.Send, nqEnabled).Run(rootCtx)
-
 	reg := sessionmux.New()
 	auditW := &audit.Writer{DB: d, Now: time.Now}
 
@@ -270,7 +266,10 @@ func main() {
 		Hub:               hub,
 		OnFrame:           tIngest.HandleFrame,
 		Reg:               reg,
-		OnAgentDisconnect: ptyService.AgentDisconnected,
+		OnAgentDisconnect: func(serverID int64) {
+			ptyService.AgentDisconnected(serverID)
+			liveNetHub.Clear(serverID)
+		},
 		PushSandbox:       func(serverID int64) { sandboxPusher.PushOne(rootCtx, serverID) },
 		PushNetquality:    func(serverID int64) { netqualityplugin.PushConfig(rootCtx, d, hub.Send, serverID) },
 	}
@@ -330,6 +329,11 @@ func main() {
 			log.Printf("plugin %s: boot OnEnable: %v", p.Meta().ID, err)
 		}
 	}
+
+	// Periodic zstaticcdn.com node sync for the netquality plugin. Started
+	// AFTER boot migrations so the netquality_targets table is guaranteed to
+	// exist and never races with OnEnable.
+	go netqualityplugin.DefaultSyncer(d, hub.Send, nqEnabled).Run(rootCtx)
 
 	// sing-box cert renewal loop.
 	// The cfTokenProvider reads the Cloudflare API token from the plugins table at

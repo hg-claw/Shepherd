@@ -182,5 +182,6 @@ export function useNetqualityLatest(serverId: number | null): UseQueryResult<Net
     queryKey: ['netquality-latest', serverId],
     queryFn: () => fetchNetqualityLatest(serverId as number),
     enabled: serverId != null,
+    refetchInterval: 10_000,
   })
 }

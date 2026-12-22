@@ -14,13 +14,14 @@ import { LoadingState } from '@/components/LoadingState'
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 function isOnline(s: ServerWithLatest): boolean {
+  if (s.connected !== undefined) return s.connected
   if (!s.agent_last_seen?.Valid) return false
   const t = new Date(s.agent_last_seen.Time)
   return Date.now() - t.getTime() <= 90 * 1000
 }
 
 function isAlerting(s: ServerWithLatest): boolean {
-  if (!s.latest) return false
+  if (!isOnline(s) || !s.latest) return false
   const cpu = s.latest.cpu_pct ?? 0
   const memPct = pct(s.latest.mem_used, s.latest.mem_total) ?? 0
   return cpu >= 80 || memPct >= 80

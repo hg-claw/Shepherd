@@ -43,9 +43,16 @@ function rangeToParams(r: TimeRange): { resolution: 'raw' | 'minute' | 'hour'; m
   }
 }
 
-function fmtAxisTime(iso: string): string {
+function fmtAxisTime(iso: string, range: TimeRange): string {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return iso
+  if (range === '7d' || range === '30d') {
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    const h = String(d.getHours()).padStart(2, '0')
+    const min = String(d.getMinutes()).padStart(2, '0')
+    return `${m}/${day} ${h}:${min}`
+  }
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
@@ -128,22 +135,40 @@ export default function HistoryDrawer({ open, onOpenChange, serverID, targetID, 
           </div>
 
           <div className="h-64">
-            {points.length === 0 ? (
+            {q.isLoading ? (
+              <div className="h-full grid place-items-center text-sm text-muted-foreground">
+                {t('common.loading', 'Loading…')}
+              </div>
+            ) : q.isError ? (
+              <div className="h-full grid place-items-center text-sm text-err">
+                {t('common.error', 'Error')}
+              </div>
+            ) : points.length === 0 ? (
               <div className="h-full grid place-items-center text-sm text-muted-foreground">
                 {t('netquality.history.empty', 'No samples in this range yet.')}
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData}>
-                  <XAxis dataKey="ts" tickFormatter={fmtAxisTime} tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="ts" tickFormatter={(v) => fmtAxisTime(v, range)} tick={{ fontSize: 11 }} />
                   <YAxis yAxisId="rtt" orientation="left" tick={{ fontSize: 11 }} />
                   <YAxis yAxisId="loss" orientation="right" tick={{ fontSize: 11 }} unit="%" domain={[0, 100]} />
                   <Tooltip
                     labelFormatter={(v) => new Date(v as string).toLocaleString()}
                     formatter={(value, key) => {
-                      if (key === 'rtt') return [`${(value as number)?.toFixed(1)} ms`, t('netquality.results.rtt', 'RTT')]
-                      if (key === 'loss') return [`${(value as number)?.toFixed(1)}%`, t('netquality.results.loss', 'Loss')]
-                      return [value, key]
+                      if (key === 'rtt') {
+                        return [
+                          typeof value === 'number' ? `${value.toFixed(1)} ms` : '—',
+                          t('netquality.results.rtt', 'RTT'),
+                        ]
+                      }
+                      if (key === 'loss') {
+                        return [
+                          typeof value === 'number' ? `${value.toFixed(1)}%` : '—',
+                          t('netquality.results.loss', 'Loss'),
+                        ]
+                      }
+                      return [value ?? '—', key]
                     }}
                   />
                   <Area yAxisId="rtt" type="monotone" dataKey="rtt" stroke="hsl(var(--ok))" fill="hsl(var(--ok))" fillOpacity={0.2} />

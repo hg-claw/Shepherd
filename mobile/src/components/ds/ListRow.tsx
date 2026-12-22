@@ -49,7 +49,7 @@ export function ListRow({
         ) : null}
       </View>
       {detail != null && detail !== '' ? (
-        <Text numberOfLines={1} style={{ fontFamily: t.mono(), fontSize: 12, color: t.muted }}>{detail}</Text>
+        <Text numberOfLines={1} style={{ maxWidth: '55%', flexShrink: 1, fontFamily: t.mono(), fontSize: 12, color: t.muted }}>{detail}</Text>
       ) : null}
       {right}
       {chevron ? <Icon name="chevron-right" size={16} color={t.fgDim} /> : null}

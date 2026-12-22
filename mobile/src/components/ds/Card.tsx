@@ -6,7 +6,7 @@ import { useTheme } from '@/theme'
 export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const t = useTheme()
   return (
-    <View style={[{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: t.radiusLg }, style]}>
+    <View style={[{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, borderRadius: t.radiusLg, overflow: 'hidden' }, style]}>
       {children}
     </View>
   )

@@ -80,8 +80,15 @@ export const PluginRegistry: Record<string, PluginUIEntry> = {
   },
 }
 
+const lazyCache = new Map<string, ReturnType<typeof lazy>>()
+
 export const lazyPluginPage = (id: string) => {
   const e = PluginRegistry[id]
   if (!e) return null
-  return lazy(e.module)
+  let cached = lazyCache.get(id)
+  if (!cached) {
+    cached = lazy(e.module)
+    lazyCache.set(id, cached)
+  }
+  return cached
 }

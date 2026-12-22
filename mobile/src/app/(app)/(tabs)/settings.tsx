@@ -125,8 +125,10 @@ export default function Settings() {
             <ListRow
               icon="lock"
               title="Lock now"
+              titleColor={enabled ? t.text : t.fgDim}
+              sub={enabled ? undefined : 'Enable biometric unlock first'}
               chevron={false}
-              onPress={() => { if (enabled) useLock.getState().lock() }}
+              onPress={enabled ? () => useLock.getState().lock() : undefined}
             />
           </List>
         </View>
@@ -149,7 +151,7 @@ export default function Settings() {
           <SectionLabel>Account</SectionLabel>
           <List>
             <ListRow icon="user" title="Signed in as" detail={username} chevron={false} />
-            <ListRow icon="globe" title="Server" detail={baseURL ?? '—'} chevron={false} mono />
+            <ListRow icon="globe" title="Server" detail={baseURL ?? '—'} chevron={false} />
             <ListRow
               icon="log-out"
               iconColor={t.err}

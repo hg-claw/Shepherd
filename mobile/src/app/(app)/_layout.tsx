@@ -5,9 +5,10 @@ import { useAuth } from '@/store/auth'
 import { useLock } from '@/store/lock'
 import { LockScreen } from '@/components/LockScreen'
 import { useWallLiveConnection } from '@/api/wallLive'
-import { theme } from '@/theme'
+import { useTheme } from '@/theme'
 
 export default function AppLayout() {
+  const t = useTheme()
   const status = useAuth((s) => s.status)
   const { enabled, locked, hydrated, hydrate, noteBackground, maybeLockOnForeground } = useLock()
   useWallLiveConnection()
@@ -35,7 +36,7 @@ export default function AppLayout() {
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: theme.bg },
+          contentStyle: { backgroundColor: t.bg },
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

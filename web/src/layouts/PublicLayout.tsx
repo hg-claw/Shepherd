@@ -13,7 +13,7 @@ export function PublicLayout() {
 
   return (
     <div className="min-h-dvh flex flex-col bg-background text-foreground shep-canvas-glow">
-      <header className="sticky top-0 z-30 h-13 border-b bg-elev/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-12 border-b bg-elev/90 backdrop-blur-md">
         <div className="container flex h-12 items-center justify-between px-4 sm:px-6 gap-3">
           <Link to="/" className="flex items-center gap-2.5 shrink-0">
             <span className="grid place-items-center h-6 w-6 rounded-md bg-primary text-primary-foreground font-mono font-bold text-xs shadow-[0_0_12px_hsl(var(--glow-primary)/0.45)]">
@@ -41,6 +41,8 @@ export function PublicLayout() {
             </Link>
             <Link
               to="/admin/dashboard"
+              title={t('wall.nav_admin', 'Admin')}
+              aria-label={t('wall.nav_admin', 'Admin')}
               className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-sunken/60 transition-colors"
             >
               <Settings className="h-3.5 w-3.5" />

@@ -162,9 +162,29 @@ func (s *NodeSyncer) Run(ctx context.Context) {
 	}
 }
 
+// Configure updates the syncer's dependencies under its internal lock so
+// concurrent Run/OnEnable/SyncNow calls never data-race.
+func (s *NodeSyncer) Configure(db *sqlx.DB, sendFn func(serverID int64, env agentapi.Envelope) error, enabled func() bool) {
+	s.statMu.Lock()
+	if db != nil {
+		s.DB = db
+	}
+	if sendFn != nil {
+		s.HubSend = sendFn
+	}
+	if enabled != nil {
+		s.Enabled = enabled
+	}
+	s.statMu.Unlock()
+}
+
 // SyncNow fetches the latest zstaticcdn.com catalog and reconciles it into DB.
 func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
-	if s.DB == nil {
+	s.statMu.RLock()
+	db := s.DB
+	hubSend := s.HubSend
+	s.statMu.RUnlock()
+	if db == nil {
 		return SyncResult{}, errors.New("netquality syncer: DB not configured")
 	}
 
@@ -189,7 +209,7 @@ func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
 	}
 
 	now := s.now()
-	res, err := reconcileSyncedTargets(ctx, s.DB, targets, now)
+	res, err := reconcileSyncedTargets(ctx, db, targets, now)
 	if err != nil {
 		s.statMu.Lock()
 		s.status.LastError = err.Error()
@@ -213,7 +233,7 @@ func (s *NodeSyncer) SyncNow(ctx context.Context) (SyncResult, error) {
 	s.statMu.Unlock()
 
 	if res.Added > 0 || res.Updated > 0 || res.Retired > 0 {
-		pushAllEnabledHostsWith(ctx, s.DB, s.HubSend)
+		pushAllEnabledHostsWith(ctx, db, hubSend)
 	}
 	log.Printf("netquality zstatic sync: total=%d (province=%d city=%d) added=%d updated=%d retired=%d",
 		res.TotalCount, res.ProvinceCount, res.CityCount, res.Added, res.Updated, res.Retired)
@@ -455,11 +475,9 @@ func reconcileSyncedTargets(ctx context.Context, db *sqlx.DB, targets []syncedTa
 
 func targetHasSamples(ctx context.Context, tx *sqlx.Tx, targetID int64) (bool, error) {
 	for _, table := range []string{"netquality_samples_raw", "netquality_samples_minute", "netquality_samples_hour"} {
-		var exists int
-		if err := tx.GetContext(ctx, &exists, `SELECT COUNT(*) FROM `+table+` WHERE target_id = $1`, targetID); err != nil {
-			return false, err
-		}
-		if exists > 0 {
+		var one int
+		err := tx.GetContext(ctx, &one, `SELECT 1 FROM `+table+` WHERE target_id = $1 LIMIT 1`, targetID)
+		if err == nil {
 			return true, nil
 		}
 	}

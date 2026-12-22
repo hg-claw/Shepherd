@@ -64,6 +64,7 @@ export function usePublicTelemetry(id: number, range: Range) {
     queryKey: ['public-telemetry', id, range],
     queryFn: () => api.get<Point[]>(`/api/public/servers/${id}/telemetry?range=${range}`),
     staleTime: range === '1h' ? 30_000 : range === '24h' ? 5 * 60_000 : 30 * 60_000,
+    refetchInterval: range === '1h' ? 30_000 : range === '24h' ? 5 * 60_000 : false,
     enabled: !!id,
   })
 }
@@ -86,6 +87,7 @@ export function usePublicNetquality(id: number, range: Range) {
     queryKey: ['public-netquality', id, range],
     queryFn: () => api.get<NetqualityHistoryRow[]>(`/api/public/servers/${id}/netquality?range=${range}`),
     staleTime: range === '1h' ? 30_000 : range === '24h' ? 5 * 60_000 : 30 * 60_000,
+    refetchInterval: range === '1h' ? 30_000 : range === '24h' ? 5 * 60_000 : false,
     enabled: !!id,
   })
 }

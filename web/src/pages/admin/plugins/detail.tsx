@@ -40,6 +40,8 @@ export default function PluginDetail() {
   const ui = PluginRegistry[id]
   const PluginPage = lazyPluginPage(id)
 
+  if (q.isLoading) return <LoadingState />
+
   if (!entry || !ui || !PluginPage) {
     return (
       <div className="flex flex-col gap-3">

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
@@ -30,33 +30,30 @@ import { bps, bytes, pct } from '@/lib/bytes'
 import { relativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
-function statusKind(card: {
-  online: boolean
-  latest?: { cpu_pct: number; mem_pct: number; disks_pct: number[] }
-}): { kind: PillKind; label: string } {
-  if (!card.online) return { kind: 'neutral', label: 'Offline' }
+function statusKind(
+  card: {
+    online: boolean
+    latest?: { cpu_pct: number; mem_pct: number; disks_pct: number[] }
+  },
+  t: (k: string, def: string) => string,
+): { kind: PillKind; label: string } {
+  if (!card.online) return { kind: 'neutral', label: t('public_detail.status_offline', 'Offline') }
   const l = card.latest
-  if (!l) return { kind: 'ok', label: 'Operational' }
+  if (!l) return { kind: 'ok', label: t('public_detail.status_ok', 'Operational') }
   const top = Math.max(l.cpu_pct ?? 0, l.mem_pct ?? 0, ...(l.disks_pct ?? []))
-  if (top >= 92) return { kind: 'err', label: 'Degraded' }
-  if (top >= 80) return { kind: 'warn', label: 'Warning' }
-  return { kind: 'ok', label: 'Operational' }
+  if (top >= 92) return { kind: 'err', label: t('public_detail.status_degraded', 'Degraded') }
+  if (top >= 80) return { kind: 'warn', label: t('public_detail.status_warn', 'Warning') }
+  return { kind: 'ok', label: t('public_detail.status_ok', 'Operational') }
 }
-
-const RANGE_OPTIONS: { value: Range; label: string }[] = [
-  { value: '1h', label: '1h' },
-  { value: '24h', label: '24h' },
-  { value: '7d', label: '7d' },
-]
 
 const ISP_META: Record<
   NetqualityISPSummary['isp'],
-  { label: string; color: string; textClass: string }
+  { fallback: string; color: string; textClass: string }
 > = {
-  telecom: { label: '电信', color: 'hsl(var(--chart-1))', textClass: 'text-metric-cpu' },
-  unicom: { label: '联通', color: 'hsl(var(--chart-2))', textClass: 'text-ok' },
-  mobile: { label: '移动', color: 'hsl(var(--chart-3))', textClass: 'text-warn' },
-  overseas: { label: '海外', color: 'hsl(var(--chart-4))', textClass: 'text-metric-mem' },
+  telecom: { fallback: 'Telecom', color: 'hsl(var(--chart-1))', textClass: 'text-metric-cpu' },
+  unicom: { fallback: 'Unicom', color: 'hsl(var(--chart-2))', textClass: 'text-ok' },
+  mobile: { fallback: 'Mobile', color: 'hsl(var(--chart-3))', textClass: 'text-warn' },
+  overseas: { fallback: 'Overseas', color: 'hsl(var(--chart-4))', textClass: 'text-metric-mem' },
 }
 
 function buildISPHeartbeat(rtt: number, loss: number, seed: number): Array<'ok' | 'warn' | 'err'> {
@@ -77,7 +74,25 @@ export function PublicServerDetailView({
   mode?: 'page' | 'modal'
 }) {
   const { t } = useTranslation()
-  const [range, setRange] = useState<Range>('1h')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialRange = (() => {
+    const r = searchParams.get('range')
+    return r === '1h' || r === '24h' || r === '7d' ? r : '1h'
+  })()
+  const [range, setRangeState] = useState<Range>(initialRange)
+  const setRange = (r: Range) => {
+    setRangeState(r)
+    if (mode === 'page') {
+      const next = new URLSearchParams(searchParams)
+      next.set('range', r)
+      setSearchParams(next, { replace: true })
+    }
+  }
+  const rangeOptions: { value: Range; label: string }[] = [
+    { value: '1h', label: t('range.1h', '1h') },
+    { value: '24h', label: t('range.24h', '24h') },
+    { value: '7d', label: t('range.7d', '7d') },
+  ]
 
   const tele = usePublicTelemetry(card.id, range)
   const netq = usePublicNetquality(card.id, range)
@@ -99,16 +114,19 @@ export function PublicServerDetailView({
   const cpuVal = live?.cpu_pct ?? latest?.cpu_pct ?? 0
   const memVal = live?.mem_pct ?? latest?.mem_pct ?? 0
   const disksPct = live?.disks_pct ?? latest?.disks_pct ?? []
-  const diskVal = disksPct[0] ?? 0
+  const diskVal = disksPct.length > 0 ? Math.max(...disksPct) : 0
   const load1Val = live?.load_1 ?? latest?.load_1 ?? 0
   const tcpVal = live?.tcp_conn ?? latest?.tcp_conn ?? 0
   const netIfaces = live?.net_ifaces ?? latest?.net_ifaces ?? []
-  const { kind, label } = statusKind({
-    online: card.online,
-    latest: hasMetrics
-      ? { cpu_pct: cpuVal, mem_pct: memVal, disks_pct: disksPct }
-      : undefined,
-  })
+  const { kind, label } = statusKind(
+    {
+      online: card.online,
+      latest: hasMetrics
+        ? { cpu_pct: cpuVal, mem_pct: memVal, disks_pct: disksPct }
+        : undefined,
+    },
+    t,
+  )
   const lastSeenLabel = lastSeenStr(
     { online: card.online, latest: live?.ts ? { ts: live.ts } : latest },
     t,
@@ -158,10 +176,10 @@ export function PublicServerDetailView({
             <Clock className="h-3 w-3 text-fg-dim" />
             {lastSeenLabel}
           </span>
-          <Seg<Range> value={range} onChange={setRange} size="sm" options={RANGE_OPTIONS} />
+          <Seg<Range> value={range} onChange={setRange} size="sm" options={rangeOptions} />
           {mode === 'modal' && (
             <Link
-              to={`/public/servers/${card.id}`}
+              to={`/public/servers/${card.id}?range=${range}`}
               title={t('wall.open_full_detail', 'Open full telemetry')}
               aria-label={t('wall.open_full_detail', 'Open full telemetry')}
               className="inline-flex items-center justify-center h-7 w-7 rounded-md border bg-sunken text-muted-foreground hover:text-foreground hover:border-strong transition-colors"
@@ -181,7 +199,13 @@ export function PublicServerDetailView({
           value={hasMetrics ? `${cpuVal.toFixed(1)}%` : '—'}
           pct={hasMetrics ? cpuVal : 0}
           barClass={cpuVal >= 92 ? 'bg-err' : cpuVal >= 80 ? 'bg-warn' : 'bg-metric-cpu'}
-          sub={hasMetrics ? `load ${load1Val.toFixed(2)}` : t('wall.offline', 'offline')}
+          sub={
+            hasMetrics
+              ? `load ${load1Val.toFixed(2)}`
+              : card.online
+                ? t('public_detail.waiting_telemetry', 'Waiting for telemetry…')
+                : t('wall.offline', 'offline')
+          }
         />
         <GaugeCard
           icon={MemoryStick}
@@ -293,11 +317,12 @@ export function PublicServerDetailView({
             </span>
             <div className="flex flex-wrap items-center gap-3 font-mono text-2xs">
               {(netq.data ?? []).map((row) => {
-                const m = ISP_META[row.isp] ?? { label: row.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
+                const m = ISP_META[row.isp] ?? { fallback: row.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
+                const ispName = t(`netquality.isp.${row.isp}`, m.fallback)
                 return (
                   <span key={row.isp} className="inline-flex items-center gap-1.5 text-muted-foreground">
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: m.color }} />
-                    {m.label}
+                    {ispName}
                   </span>
                 )
               })}
@@ -307,12 +332,13 @@ export function PublicServerDetailView({
           {hasNetqSummary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {card.netquality!.map((nq, idx) => {
-                const m = ISP_META[nq.isp] ?? { label: nq.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
+                const m = ISP_META[nq.isp] ?? { fallback: nq.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
+                const ispName = t(`netquality.isp.${nq.isp}`, m.fallback)
                 const hb = buildISPHeartbeat(nq.rtt_avg_ms, nq.loss_pct, card.id + idx * 3)
                 return (
                   <div key={nq.isp} className="rounded-lg bg-sunken border border-border/70 px-3 py-2.5">
                     <div className="flex items-center justify-between text-2xs">
-                      <span className="text-muted-foreground font-medium">{m.label}</span>
+                      <span className="text-muted-foreground font-medium">{ispName}</span>
                       <span
                         className={cn(
                           'font-mono',
@@ -348,9 +374,9 @@ export function PublicServerDetailView({
             <TimeSeriesChart
               height={155}
               series={netq.data!.map((row) => ({
-                name: ISP_META[row.isp]?.label ?? row.isp,
+                name: t(`netquality.isp.${row.isp}`, ISP_META[row.isp]?.fallback ?? row.isp),
                 color: ISP_META[row.isp]?.color,
-                values: row.points.map((p) => ({ ts: p.ts, v: p.rtt_avg_ms ?? 0 })),
+                values: row.points.map((p) => ({ ts: p.ts, v: p.rtt_avg_ms ?? null })),
               }))}
               yFormat={(v) => `${v.toFixed(0)}ms`}
               tooltipFormat={(v) => `${v.toFixed(1)} ms`}

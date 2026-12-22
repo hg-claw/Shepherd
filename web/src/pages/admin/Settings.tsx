@@ -142,37 +142,34 @@ export default function Settings() {
           ))}
         </nav>
 
-        <form onSubmit={onSubmit} className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-4">
           {tab === 'about' && <AboutTab />}
 
           {tab === 'account' && <AccountTab />}
 
-          {tab === 'storage' && (
-            <StorageTab register={form.register} errors={form.formState.errors} form={form} />
-          )}
-
           {tab === 'keys' && <KeysTab />}
-
-          {tab === 'security' && (
-            <SecurityTab form={form} />
-          )}
-
-          {tab === 'audit' && (
-            <AuditTab register={form.register} errors={form.formState.errors} />
-          )}
 
           {tab === 'appearance' && <AppearanceTab />}
 
           {tab === 'traffic' && <TrafficTab settings={settings.data} patch={patch} toast={toast} />}
 
-          {tab !== 'about' && tab !== 'account' && tab !== 'keys' && tab !== 'appearance' && tab !== 'traffic' && (
-            <div className="flex items-center gap-2 pt-1">
-              <Button type="submit" size="sm" className="px-4">
-                {t('admin.save')}
-              </Button>
-            </div>
+          {(tab === 'storage' || tab === 'security' || tab === 'audit') && (
+            <form onSubmit={onSubmit} className="space-y-4">
+              {tab === 'storage' && (
+                <StorageTab register={form.register} errors={form.formState.errors} form={form} />
+              )}
+              {tab === 'security' && <SecurityTab form={form} />}
+              {tab === 'audit' && (
+                <AuditTab register={form.register} errors={form.formState.errors} />
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <Button type="submit" size="sm" className="px-4" disabled={patch.isPending}>
+                  {patch.isPending ? t('admin.saving', 'Saving…') : t('admin.save')}
+                </Button>
+              </div>
+            </form>
           )}
-        </form>
+        </div>
       </div>
     </div>
   )
@@ -180,9 +177,9 @@ export default function Settings() {
 
 function KV({ k, v }: { k: string; v: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[180px_1fr] gap-3.5 py-3 border-b border-dashed">
+    <div className="grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-1 sm:gap-3.5 py-3 border-b border-dashed">
       <span className="text-muted-foreground text-sm">{k}</span>
-      <span className="font-mono text-sm">{v}</span>
+      <span className="font-mono text-sm break-words">{v}</span>
     </div>
   )
 }
@@ -250,7 +247,13 @@ function AccountTab() {
           {t('settings.account.hint', 'Other sessions are signed out on change.')}
         </span>
       </div>
-      <div className="px-4 py-3.5 space-y-3 max-w-sm">
+      <form
+        className="px-4 py-3.5 space-y-3 max-w-sm"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (canSubmit) void submit()
+        }}
+      >
         <div className="space-y-1.5">
           <Label htmlFor="cur-pwd">{t('settings.account.current', 'Current password')}</Label>
           <Input
@@ -286,10 +289,10 @@ function AccountTab() {
             </p>
           )}
         </div>
-        <Button type="button" size="sm" className="px-4" disabled={!canSubmit} onClick={submit}>
+        <Button type="submit" size="sm" className="px-4" disabled={!canSubmit}>
           {changePwd.isPending ? t('admin.saving', 'Saving…') : t('settings.account.submit', 'Update password')}
         </Button>
-      </div>
+      </form>
     </div>
   )
 }
@@ -553,34 +556,55 @@ function TrafficTab({
   patch: ReturnType<typeof usePatchSettings>
   toast: (kind: 'success' | 'error', msg: string) => void
 }) {
+  const { t } = useTranslation()
   const currentTz = settings?.traffic_reset_tz ?? 'UTC'
+  const [tz, setTz] = useState(currentTz)
+  useEffect(() => {
+    setTz(currentTz)
+  }, [currentTz])
+
+  const saveTz = async () => {
+    const v = tz.trim() || 'UTC'
+    if (v === currentTz) return
+    try {
+      await patch.mutateAsync({ traffic_reset_tz: v })
+      toast('success', t('admin.saved', 'Saved'))
+    } catch (err: any) {
+      toast('error', err?.message ?? t('common.error', 'Error'))
+    }
+  }
+
   return (
     <div className="border rounded-lg bg-elev overflow-hidden">
       <div className="flex items-center gap-2 px-3.5 py-2.5 border-b">
         <span className="text-foreground font-medium text-sm">Traffic reset</span>
       </div>
-      <div className="px-4 py-3.5 space-y-3">
-        <div className="flex items-center gap-3">
+      <form
+        className="px-4 py-3.5 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void saveTz()
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-3">
           <Label className="text-xs w-40 shrink-0">traffic_reset_tz</Label>
           <Input
             className="w-48 h-8 font-mono text-sm"
-            defaultValue={currentTz}
-            onBlur={async (e) => {
-              const v = e.target.value.trim() || 'UTC'
-              if (v === currentTz) return
-              try {
-                await patch.mutateAsync({ traffic_reset_tz: v })
-                toast('success', 'Saved')
-              } catch (err: any) {
-                toast('error', err?.message ?? 'Error')
-              }
-            }}
+            value={tz}
+            onChange={(e) => setTz(e.target.value)}
           />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={patch.isPending || (tz.trim() || 'UTC') === currentTz}
+          >
+            {patch.isPending ? t('admin.saving', 'Saving…') : t('admin.save', 'Save')}
+          </Button>
         </div>
         <p className="text-fg-dim font-mono text-2xs">
           IANA timezone name (e.g. Asia/Shanghai, America/New_York). Default: UTC.
         </p>
-      </div>
+      </form>
     </div>
   )
 }

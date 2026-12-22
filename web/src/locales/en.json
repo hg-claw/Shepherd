@@ -836,7 +836,7 @@
       }
     },
     "targets": {
-      "description": "Targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes can be enabled on demand). Synced entries can be disabled without losing history; custom entries support ICMP (IP/host) or TCPing (host:port).",
+      "description": "Mainland CN targets are synced periodically from zstaticcdn.com (provincial TCP :80 nodes enabled by default; city :443 nodes opt-in), alongside built-in overseas anchors (HK/TW/JP/SG/KR/US/Global). Built-in entries can be disabled without losing history; custom entries support ICMP (IP/host) or TCPing (host:port).",
       "region": "Region",
       "label": "Label",
       "host": "Host",
@@ -852,12 +852,14 @@
       "filter_enabled": "Enabled",
       "filter_province": "Province",
       "filter_city": "City",
+      "filter_overseas": "Overseas",
       "filter_custom": "Custom",
       "filter_all": "All",
       "search_placeholder": "Search region, label or host…",
       "no_match": "No targets match the current filter.",
       "source_province": "zstatic",
       "source_city": "zstatic · city",
+      "source_overseas": "builtin",
       "region_placeholder": "Region (e.g. HK)",
       "label_placeholder": "Label (e.g. My VPS)",
       "host_placeholder": "Host, IP, or host:port",
@@ -988,6 +990,18 @@
     "batch_update_agents": "Update {{n}} agents",
     "selected_count": "{{n}} selected",
     "select_all": "Select all",
-    "select": "Select {{name}}"
+    "select": "Select {{name}}",
+    "entry_ips": {
+      "title": "Subscription entry IPs (dual-line / multi-IP)",
+      "hint": "Leave empty to use SSH host above. When configured with enabled entries, subscriptions emit all enabled entries instead of SSH host.",
+      "add": "Add entry",
+      "enabled": "Enabled",
+      "label_placeholder": "Line (e.g. CT / CU)",
+      "host_placeholder": "IPv4, IPv6, or domain",
+      "quick_add": "Quick add",
+      "save": "Save entries",
+      "count_badge": "{{n}} entries",
+      "copied_multi_toast": "Copied {{n}} entry URLs"
+    }
   }
 }

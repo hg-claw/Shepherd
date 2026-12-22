@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, RotateCw, Server, Trash2 } from 'lucide-react'
 import { useServers } from '@/api/servers'
+import { effectiveServerEntries } from '@/lib/entryIPs'
 import { listXrayInbounds, listSingboxInbounds, listMieruInbounds } from '@/api/plugins'
 import {
   listSubgenSubscriptions,
@@ -371,9 +372,21 @@ function NodePickerDialog({
             const sib = singboxByServer.get(srv.id) ?? []
             const mib = mieruByServer.get(srv.id) ?? []
             if (xib.length === 0 && sib.length === 0 && mib.length === 0) return null
+            const entries = effectiveServerEntries(srv)
+            const entryLabels = entries.map((e) => e.label || e.host).join(' / ')
             return (
               <div key={srv.id} className="rounded-md border bg-sunken/30 p-3">
-                <div className="font-mono text-sm mb-2">{srv.name}</div>
+                <div className="flex flex-wrap items-center gap-2 font-mono text-sm mb-2">
+                  <span>{srv.name}</span>
+                  {entries.length > 1 && (
+                    <span
+                      className="text-2xs rounded bg-accent text-accent-foreground px-1.5 py-0.5"
+                      title={entryLabels}
+                    >
+                      {t('server.entry_ips.count_badge', '{{n}} entries', { n: entries.length })}
+                    </span>
+                  )}
+                </div>
                 <div className="space-y-1">
                   {xib.map((ib) => {
                     const sel: SubgenSelection = { source: 'xray', inbound_id: ib.id }

@@ -265,10 +265,11 @@ function HostsSection() {
 
 // ── Targets section ────────────────────────────────────────────────────────────
 
-type TargetFilter = 'all' | 'enabled' | 'province' | 'city' | 'custom'
+type TargetFilter = 'all' | 'enabled' | 'province' | 'city' | 'overseas' | 'custom'
 
-const isCityTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && tg.region.includes('·')
-const isProvinceTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && !tg.region.includes('·')
+const isOverseasBuiltin = (tg: NetqualityTarget) => tg.source === 'builtin' && tg.isp === 'overseas'
+const isCityTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && tg.isp !== 'overseas' && tg.region.includes('·')
+const isProvinceTarget = (tg: NetqualityTarget) => tg.source === 'builtin' && tg.isp !== 'overseas' && !tg.region.includes('·')
 
 function TargetRow({ target, onToggle, onDelete, busy }: {
   target: NetqualityTarget
@@ -279,7 +280,9 @@ function TargetRow({ target, onToggle, onDelete, busy }: {
   const t = useTheme()
   const sourceLabel = target.source === 'custom'
     ? 'custom'
-    : isCityTarget(target) ? 'zstatic · city' : 'zstatic'
+    : isOverseasBuiltin(target)
+      ? 'builtin'
+      : isCityTarget(target) ? 'zstatic · city' : 'zstatic'
   return (
     <View style={{
       flexDirection: 'row', alignItems: 'center', gap: 8,
@@ -328,14 +331,16 @@ function TargetsSection() {
     let enabled = 0
     let province = 0
     let city = 0
+    let overseas = 0
     let custom = 0
     for (const r of allTargets) {
       if (r.enabled) enabled++
+      if (r.isp === 'overseas') overseas++
       if (r.source === 'custom') custom++
       else if (isCityTarget(r)) city++
-      else province++
+      else if (isProvinceTarget(r)) province++
     }
-    return { all: allTargets.length, enabled, province, city, custom }
+    return { all: allTargets.length, enabled, province, city, overseas, custom }
   }, [allTargets])
 
   const filtered = useMemo(() => {
@@ -344,6 +349,7 @@ function TargetsSection() {
       if (filter === 'enabled' && !r.enabled) return false
       if (filter === 'province' && !isProvinceTarget(r)) return false
       if (filter === 'city' && !isCityTarget(r)) return false
+      if (filter === 'overseas' && r.isp !== 'overseas') return false
       if (filter === 'custom' && r.source !== 'custom') return false
       if (q) {
         return (
@@ -503,6 +509,7 @@ function TargetsSection() {
                 { value: 'enabled', label: `Enabled ${counts.enabled}` },
                 { value: 'province', label: `Province ${counts.province}` },
                 { value: 'city', label: `City ${counts.city}` },
+                { value: 'overseas', label: `Overseas ${counts.overseas}` },
                 { value: 'custom', label: `Custom ${counts.custom}` },
               ]}
             />

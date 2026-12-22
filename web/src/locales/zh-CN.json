@@ -855,7 +855,7 @@
       }
     },
     "targets": {
-      "description": "节点由服务端定时从 zstaticcdn.com 同步（默认启用三网省级 TCP :80 节点，市级 :443 节点可按需开启）。同步节点可禁用（保留历史）不可删除；自定义目标同时支持 ICMP（IP/域名）与 TCPing（host:port）。",
+      "description": "国内三网节点由服务端定时从 zstaticcdn.com 同步（默认启用省级 TCP :80 节点，市级 :443 节点按需开启），同时保留内置海外连通性锚点（香港/台湾/日本/新加坡/韩国/美国/全球）。内置与同步节点可禁用（保留历史）不可删除；自定义目标同时支持 ICMP（IP/域名）与 TCPing（host:port）。",
       "region": "地区",
       "label": "标签",
       "host": "主机",
@@ -871,12 +871,14 @@
       "filter_enabled": "已启用",
       "filter_province": "省级节点",
       "filter_city": "市级节点",
+      "filter_overseas": "海外节点",
       "filter_custom": "自定义",
       "filter_all": "全部",
       "search_placeholder": "搜索地区、标签或主机…",
       "no_match": "当前筛选条件下没有匹配的目标。",
       "source_province": "zstatic · 省级",
       "source_city": "zstatic · 市级",
+      "source_overseas": "内置海外",
       "region_placeholder": "地区（如 HK）",
       "label_placeholder": "标签（如 My VPS）",
       "host_placeholder": "主机、IP 或 host:port",
@@ -1007,6 +1009,18 @@
     "batch_update_agents": "更新 {{n}} 台 agent",
     "selected_count": "已选 {{n}} 台",
     "select_all": "全选",
-    "select": "选择 {{name}}"
+    "select": "选择 {{name}}",
+    "entry_ips": {
+      "title": "订阅入口地址（双线 / 多 IP）",
+      "hint": "留空时订阅默认使用上方 SSH host；配置并启用后将完整覆盖，按此列表为每个入站下发多条线路节点。",
+      "add": "添加入口",
+      "enabled": "启用",
+      "label_placeholder": "线路名（如 电信 / 联通）",
+      "host_placeholder": "IPv4、IPv6 或域名",
+      "quick_add": "快捷添加",
+      "save": "保存入口",
+      "count_badge": "{{n}} 入口",
+      "copied_multi_toast": "已复制全部 {{n}} 条入口链接"
+    }
   }
 }

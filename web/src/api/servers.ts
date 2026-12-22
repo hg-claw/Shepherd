@@ -17,6 +17,12 @@ export function useServerIPCandidates(id: number) {
   })
 }
 
+export type ServerEntryIP = {
+  host: string
+  label?: string
+  enabled: boolean
+}
+
 export type ServerRecord = {
   id: number
   name: string
@@ -27,6 +33,7 @@ export type ServerRecord = {
   ssh_host: { Valid: boolean; String: string } | null
   ssh_port: number
   ssh_user: { Valid: boolean; String: string } | null
+  entry_ips?: ServerEntryIP[]
   install_stage: 'pending' | 'installing' | 'done' | 'failed'
   install_log: string
   install_error: { Valid: boolean; String: string } | null
@@ -185,6 +192,7 @@ export type PatchInput = {
   country_code?: string
   show_on_public?: boolean
   ssh_host?: string
+  entry_ips?: ServerEntryIP[]
 }
 
 export function usePatchServer(id: number) {

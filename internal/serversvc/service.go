@@ -3,6 +3,7 @@ package serversvc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -22,6 +23,8 @@ type Server struct {
 	SSHHost          sql.NullString `db:"ssh_host"            json:"ssh_host"`
 	SSHPort          int            `db:"ssh_port"            json:"ssh_port"`
 	SSHUser          sql.NullString `db:"ssh_user"            json:"ssh_user"`
+	EntryIPsJSON     string         `db:"entry_ips"           json:"-"`
+	EntryIPs         []EntryIP      `db:"-"                   json:"entry_ips"`
 	InstallStage     string         `db:"install_stage"       json:"install_stage"`
 	InstallLog       string         `db:"install_log"         json:"install_log"`
 	InstallError     sql.NullString `db:"install_error"       json:"install_error"`
@@ -38,7 +41,7 @@ type Server struct {
 }
 
 const selectAllCols = `id, name, public_alias, public_group, country_code, show_on_public,
-	ssh_host, ssh_port, ssh_user, install_stage, install_log, install_error, install_started_at,
+	ssh_host, ssh_port, ssh_user, entry_ips, install_stage, install_log, install_error, install_started_at,
 	agent_version, agent_os, agent_arch, agent_kernel, agent_last_seen, agent_fingerprint, created_at`
 
 type Service struct {
@@ -85,12 +88,18 @@ func (s *Service) Get(ctx context.Context, id int64) (*Server, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
+	if err == nil {
+		srv.EntryIPs = ParseEntryIPs(srv.EntryIPsJSON)
+	}
 	return &srv, err
 }
 
 func (s *Service) List(ctx context.Context) ([]*Server, error) {
 	var out []*Server
 	err := s.DB.SelectContext(ctx, &out, "SELECT "+selectAllCols+" FROM servers ORDER BY id")
+	for _, srv := range out {
+		srv.EntryIPs = ParseEntryIPs(srv.EntryIPsJSON)
+	}
 	return out, err
 }
 
@@ -101,6 +110,7 @@ type PatchInput struct {
 	CountryCode  *string
 	ShowOnPublic *bool
 	SSHHost      *string
+	EntryIPs     *[]EntryIP
 }
 
 func (s *Service) Patch(ctx context.Context, id int64, in PatchInput) (*Server, error) {
@@ -131,6 +141,19 @@ func (s *Service) Patch(ctx context.Context, id int64, in PatchInput) (*Server, 
 	}
 	if in.SSHHost != nil {
 		if _, err := s.DB.ExecContext(ctx, "UPDATE servers SET ssh_host=$1 WHERE id=$2", nullable(*in.SSHHost), id); err != nil {
+			return nil, err
+		}
+	}
+	if in.EntryIPs != nil {
+		norm, err := NormalizeEntryIPs(*in.EntryIPs)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(norm)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.DB.ExecContext(ctx, "UPDATE servers SET entry_ips=$1 WHERE id=$2", string(raw), id); err != nil {
 			return nil, err
 		}
 	}

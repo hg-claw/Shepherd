@@ -258,3 +258,59 @@ func TestCollectNodes_ForwardRelayCertSNIInsecure(t *testing.T) {
 		t.Errorf("relay over matched landing should be secure: %+v", n)
 	}
 }
+
+func TestCollectNodes_MultiEntryIPsOverrideSSHHost(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	d := s.DB
+	d.MustExec(`CREATE TABLE xray_inbounds (
+		id INTEGER PRIMARY KEY, server_id INTEGER, tag TEXT, alias TEXT, port INTEGER, role TEXT, protocol TEXT,
+		uuid TEXT, sni TEXT, public_key TEXT, short_id TEXT, ws_path TEXT, ss_method TEXT, ss_password TEXT)`)
+	d.MustExec(`CREATE TABLE singbox_inbounds (
+		id INTEGER PRIMARY KEY, server_id INTEGER, tag TEXT, alias TEXT, port INTEGER, role TEXT, relay_mode TEXT, protocol TEXT,
+		uuid TEXT, flow TEXT, password TEXT, sni TEXT, reality_public_key TEXT, reality_short_id TEXT,
+		transport_path TEXT, transport_host TEXT, ss_method TEXT, extra_json TEXT, upstream_inbound_id INTEGER, cert_id INTEGER,
+		ssh_forward_enabled INTEGER DEFAULT 0, ssh_host TEXT DEFAULT '', ssh_port INTEGER DEFAULT 22,
+		ssh_username TEXT DEFAULT '', ssh_private_key TEXT DEFAULT '', ssh_use_localhost INTEGER DEFAULT 0)`)
+	d.MustExec(`CREATE TABLE singbox_certificates (id INTEGER PRIMARY KEY, domain TEXT)`)
+	d.MustExec(`CREATE TABLE mieru_inbounds (
+		id INTEGER PRIMARY KEY, server_id INTEGER, tag TEXT, alias TEXT, port INTEGER, protocol TEXT,
+		username TEXT, password TEXT, mtu INTEGER, multiplexing TEXT, handshake_mode TEXT)`)
+
+	entryJSON := `[{"host":"1.1.1.1","label":"电信","enabled":true},{"host":"2.2.2.2","label":"联通","enabled":true},{"host":"3.3.3.3","label":"停用","enabled":false}]`
+	d.MustExec(`INSERT INTO servers(id,name,ssh_host,entry_ips,country_code) VALUES (1,'hk-iepl','9.9.9.9',?,'HK')`, entryJSON)
+	d.MustExec(`INSERT INTO xray_inbounds(id,server_id,tag,alias,port,role,protocol,uuid,sni,public_key,short_id)
+	            VALUES (10,1,'xr','香港专线',443,'landing','vless-reality','u','sni','PBK','aa')`)
+	d.MustExec(`INSERT INTO singbox_inbounds(id,server_id,tag,alias,port,role,relay_mode,protocol,password,sni)
+	            VALUES (20,1,'sb','',8443,'landing','proxy','hysteria2','pw','h.example.com')`)
+	d.MustExec(`INSERT INTO mieru_inbounds(id,server_id,tag,alias,port,protocol,username,password,mtu,multiplexing,handshake_mode)
+	            VALUES (30,1,'mi','Mieru专线',9000,'TCP','u','p',1400,'MULTIPLEXING_LOW','HANDSHAKE_NO_WAIT')`)
+
+	nodes, warns, err := CollectNodes(ctx, d, []Selection{
+		{Source: "xray", InboundID: 10},
+		{Source: "singbox", InboundID: 20},
+		{Source: "mieru", InboundID: 30},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("unexpected warns: %v", warns)
+	}
+	if len(nodes) != 6 {
+		t.Fatalf("expected 6 expanded nodes (2 entries × 3 inbounds), got %d: %+v", len(nodes), nodes)
+	}
+	// Verify full override (9.9.9.9 is NOT emitted; 3.3.3.3 disabled is NOT emitted).
+	wantServers := []string{"1.1.1.1", "2.2.2.2", "1.1.1.1", "2.2.2.2", "1.1.1.1", "2.2.2.2"}
+	for i, w := range wantServers {
+		if nodes[i].Server != w {
+			t.Errorf("nodes[%d].Server = %q, want %q", i, nodes[i].Server, w)
+		}
+	}
+	if nodes[0].Name != "香港专线 - 电信" || nodes[1].Name != "香港专线 - 联通" {
+		t.Errorf("xray names = %q, %q", nodes[0].Name, nodes[1].Name)
+	}
+	if nodes[4].Name != "Mieru专线 - 电信" || nodes[5].Name != "Mieru专线 - 联通" {
+		t.Errorf("mieru names = %q, %q", nodes[4].Name, nodes[5].Name)
+	}
+}

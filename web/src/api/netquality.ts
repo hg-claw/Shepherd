@@ -82,6 +82,7 @@ export interface NetqualitySyncResult {
   retired: number
   province_count: number
   city_count: number
+  overseas_count?: number
   total_count: number
   upstream_updated_at?: string
   synced_at: string
@@ -95,6 +96,7 @@ export interface NetqualitySyncStatus {
   upstream_updated_at?: string
   province_count: number
   city_count: number
+  overseas_count?: number
   total_count: number
   last_error?: string
 }

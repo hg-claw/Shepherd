@@ -1,0 +1,1 @@
+ALTER TABLE servers ADD COLUMN entry_ips TEXT NOT NULL DEFAULT '[]';

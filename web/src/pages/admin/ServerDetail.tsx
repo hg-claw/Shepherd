@@ -1,8 +1,8 @@
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FolderTree, Terminal as TerminalIcon, ArrowUpCircle } from 'lucide-react'
-import { useServer, useTelemetry, usePatchServer, useDeleteServer, useRepair, usePushConfig, useServerIPCandidates, useServerInstallCommand, useUpdateAgent, useHostInventory, useHostTraffic, useSetTrafficResetDay, useResetTraffic } from '@/api/servers'
+import { FolderTree, Terminal as TerminalIcon, ArrowUpCircle, Plus, Trash2 } from 'lucide-react'
+import { useServer, useTelemetry, usePatchServer, useDeleteServer, useRepair, usePushConfig, useServerIPCandidates, useServerInstallCommand, useUpdateAgent, useHostInventory, useHostTraffic, useSetTrafficResetDay, useResetTraffic, type IPCandidate, type ServerEntryIP } from '@/api/servers'
 import { useLiveNet } from '../../api/livenet'
 import { InstallCommandPanel } from '@/components/admin/InstallCommandPanel'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -280,7 +280,7 @@ function AdminServerDetailInner({ id }: { id: number }) {
 
       <Card>
         <CardHeader><CardTitle>SSH host</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4">
           <Field
             label="ssh_host"
             defaultValue={s.ssh_host?.String ?? ''}
@@ -306,6 +306,16 @@ function AdminServerDetailInner({ id }: { id: number }) {
                 No candidates yet — agent hasn&apos;t reported IPs.
               </p>
             )}
+          </div>
+
+          <div className="pt-3 border-t space-y-2.5">
+            <EntryIPsEditor
+              sshHost={s.ssh_host?.Valid ? s.ssh_host.String : ''}
+              entries={s.entry_ips ?? []}
+              candidates={ipCandidates.data ?? []}
+              saving={patch.isPending}
+              onSave={(entry_ips) => saveField({ entry_ips })}
+            />
           </div>
         </CardContent>
       </Card>
@@ -631,6 +641,142 @@ function AdminServerDetailInner({ id }: { id: number }) {
           })
         }
       />
+    </div>
+  )
+}
+
+function EntryIPsEditor({
+  sshHost,
+  entries,
+  candidates,
+  saving,
+  onSave,
+}: {
+  sshHost: string
+  entries: ServerEntryIP[]
+  candidates: IPCandidate[]
+  saving: boolean
+  onSave: (entries: ServerEntryIP[]) => void
+}) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState<ServerEntryIP[]>(entries)
+  const serializedServer = JSON.stringify(entries)
+  useEffect(() => {
+    setDraft(entries)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serializedServer])
+
+  const dirty = JSON.stringify(draft) !== serializedServer
+  const existingHosts = new Set(draft.map((e) => e.host.trim().toLowerCase()).filter(Boolean))
+  const addableCandidates = candidates.filter((c) => !existingHosts.has(c.addr.trim().toLowerCase()))
+  const canImportSSH = Boolean(sshHost.trim()) && !existingHosts.has(sshHost.trim().toLowerCase())
+
+  const updateRow = (idx: number, patch: Partial<ServerEntryIP>) => {
+    setDraft((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)))
+  }
+  const removeRow = (idx: number) => {
+    setDraft((prev) => prev.filter((_, i) => i !== idx))
+  }
+  const addRow = (host = '', label = '') => {
+    setDraft((prev) => [...prev, { host, label, enabled: true }])
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <Label>{t('server.entry_ips.title', 'Subscription entry IPs (dual-line / multi-IP)')}</Label>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {t(
+              'server.entry_ips.hint',
+              'Leave empty to use SSH host above. When configured with enabled entries, subscriptions emit all enabled entries instead of SSH host.',
+            )}
+          </p>
+        </div>
+        <Button type="button" size="xs" variant="outline" onClick={() => addRow()}>
+          <Plus className="h-3.5 w-3.5 mr-1" />
+          {t('server.entry_ips.add', 'Add entry')}
+        </Button>
+      </div>
+
+      {draft.length > 0 && (
+        <div className="space-y-2">
+          {draft.map((row, idx) => (
+            <div key={idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-md border bg-sunken/50 px-2.5 py-2">
+              <Switch
+                checked={row.enabled}
+                onCheckedChange={(v) => updateRow(idx, { enabled: v })}
+                aria-label={t('server.entry_ips.enabled', 'Enabled')}
+              />
+              <Input
+                className="h-8 w-full sm:w-32 text-xs"
+                placeholder={t('server.entry_ips.label_placeholder', 'Line (e.g. CT / CU)')}
+                value={row.label ?? ''}
+                onChange={(e) => updateRow(idx, { label: e.target.value })}
+              />
+              <Input
+                className="h-8 flex-1 min-w-[160px] font-mono text-xs"
+                placeholder={t('server.entry_ips.host_placeholder', 'IPv4, IPv6, or domain')}
+                value={row.host}
+                onChange={(e) => updateRow(idx, { host: e.target.value })}
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="w-7 p-0 text-muted-foreground hover:text-destructive shrink-0"
+                onClick={() => removeRow(idx)}
+                title={t('admin.delete', 'Delete')}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(canImportSSH || addableCandidates.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+          <span className="text-muted-foreground">
+            {t('server.entry_ips.quick_add', 'Quick add')}:
+          </span>
+          {canImportSSH && (
+            <button
+              type="button"
+              onClick={() => addRow(sshHost.trim(), '')}
+              className="rounded border bg-elev px-2 py-0.5 font-mono text-muted-foreground hover:text-foreground hover:border-strong transition-colors"
+            >
+              + SSH ({sshHost.trim()})
+            </button>
+          )}
+          {addableCandidates.slice(0, 6).map((c) => (
+            <button
+              key={c.addr}
+              type="button"
+              onClick={() => addRow(c.addr, '')}
+              className="rounded border bg-elev px-2 py-0.5 font-mono text-muted-foreground hover:text-foreground hover:border-strong transition-colors"
+            >
+              + {c.addr} ({c.source})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {dirty && (
+        <div className="flex items-center gap-2 pt-1">
+          <Button
+            type="button"
+            size="xs"
+            disabled={saving || draft.some((e) => !e.host.trim())}
+            onClick={() => onSave(draft)}
+          >
+            {saving ? t('admin.saving', 'Saving…') : t('server.entry_ips.save', 'Save entries')}
+          </Button>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setDraft(entries)}>
+            {t('common.cancel', 'Cancel')}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

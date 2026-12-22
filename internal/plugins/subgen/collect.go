@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jmoiron/sqlx"
+
+	"github.com/hg-claw/Shepherd/internal/serversvc"
 )
 
 func CollectNodes(ctx context.Context, db *sqlx.DB, sels []Selection) ([]Node, []string, error) {
@@ -16,40 +18,48 @@ func CollectNodes(ctx context.Context, db *sqlx.DB, sels []Selection) ([]Node, [
 	for _, sel := range sels {
 		switch sel.Source {
 		case "xray":
-			n, w, err := collectXray(ctx, db, sel.InboundID)
+			ns, w, err := collectXray(ctx, db, sel.InboundID)
 			if err != nil {
 				return nil, nil, err
 			}
 			if w != "" {
 				warns = append(warns, w)
 			} else {
-				nodes = append(nodes, n)
+				nodes = append(nodes, ns...)
 			}
 		case "singbox":
-			n, w, err := collectSingbox(ctx, db, sel.InboundID)
+			ns, w, err := collectSingbox(ctx, db, sel.InboundID)
 			if err != nil {
 				return nil, nil, err
 			}
 			if w != "" {
 				warns = append(warns, w)
 			} else {
-				nodes = append(nodes, n)
+				nodes = append(nodes, ns...)
 			}
 		case "mieru":
-			n, w, err := collectMieru(ctx, db, sel.InboundID)
+			ns, w, err := collectMieru(ctx, db, sel.InboundID)
 			if err != nil {
 				return nil, nil, err
 			}
 			if w != "" {
 				warns = append(warns, w)
 			} else {
-				nodes = append(nodes, n)
+				nodes = append(nodes, ns...)
 			}
 		default:
 			warns = append(warns, fmt.Sprintf("unknown source %q for inbound %d", sel.Source, sel.InboundID))
 		}
 	}
 	return nodes, warns, nil
+}
+
+func appendEntryLabel(base, label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return base
+	}
+	return base + " - " + label
 }
 
 type xrayRow struct {
@@ -64,34 +74,41 @@ type xrayRow struct {
 	WSPath     sql.NullString `db:"ws_path"`
 	SSMethod   sql.NullString `db:"ss_method"`
 	SSPassword sql.NullString `db:"ss_password"`
-	SrvName    string         `db:"srv_name"`
-	SrvHost    sql.NullString `db:"srv_host"`
-	SrvCountry sql.NullString `db:"srv_country"`
+	SrvName     string         `db:"srv_name"`
+	SrvHost     sql.NullString `db:"srv_host"`
+	SrvEntryIPs string         `db:"srv_entry_ips"`
+	SrvCountry  sql.NullString `db:"srv_country"`
 }
 
-func collectXray(ctx context.Context, db *sqlx.DB, id int64) (Node, string, error) {
+func collectXray(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string, error) {
 	var r xrayRow
 	err := db.GetContext(ctx, &r, `
 		SELECT i.tag, COALESCE(i.alias,'') AS alias, i.port, i.protocol, i.uuid, i.sni, i.public_key, i.short_id,
 		       i.ws_path, i.ss_method, i.ss_password,
-		       s.name AS srv_name, s.ssh_host AS srv_host, s.country_code AS srv_country
+		       s.name AS srv_name, s.ssh_host AS srv_host, COALESCE(s.entry_ips,'[]') AS srv_entry_ips, s.country_code AS srv_country
 		  FROM xray_inbounds i JOIN servers s ON s.id=i.server_id WHERE i.id=$1`, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return Node{}, fmt.Sprintf("xray inbound %d not found", id), nil
+			return nil, fmt.Sprintf("xray inbound %d not found", id), nil
 		}
-		return Node{}, "", err
+		return nil, "", err
 	}
-	if !r.SrvHost.Valid || r.SrvHost.String == "" {
-		return Node{}, fmt.Sprintf("xray %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
+	entries := serversvc.EffectiveEntries(r.SrvHost.String, r.SrvEntryIPs)
+	if len(entries) == 0 {
+		return nil, fmt.Sprintf("xray %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
 	}
-	n := xrayInboundToNode(xrayLite{
-		Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.Protocol,
-		UUID: r.UUID.String, SNI: r.SNI.String, PublicKey: r.PublicKey.String,
-		ShortID: r.ShortID.String, WSPath: r.WSPath.String,
-		SSMethod: r.SSMethod.String, SSPassword: r.SSPassword.String,
-	}, serverLite{Name: r.SrvName, Host: r.SrvHost.String, Country: r.SrvCountry.String})
-	return n, "", nil
+	out := make([]Node, 0, len(entries))
+	for _, entry := range entries {
+		n := xrayInboundToNode(xrayLite{
+			Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.Protocol,
+			UUID: r.UUID.String, SNI: r.SNI.String, PublicKey: r.PublicKey.String,
+			ShortID: r.ShortID.String, WSPath: r.WSPath.String,
+			SSMethod: r.SSMethod.String, SSPassword: r.SSPassword.String,
+		}, serverLite{Name: r.SrvName, Host: entry.Host, Country: r.SrvCountry.String})
+		n.Name = appendEntryLabel(n.Name, entry.Label)
+		out = append(out, n)
+	}
+	return out, "", nil
 }
 
 type singboxRow struct {
@@ -132,6 +149,7 @@ type singboxRow struct {
 	UpCertDomain      sql.NullString `db:"upstream_cert_domain"`
 	SrvName           string         `db:"srv_name"`
 	SrvHost           sql.NullString `db:"srv_host"`
+	SrvEntryIPs       string         `db:"srv_entry_ips"`
 	SrvCountry        sql.NullString `db:"srv_country"`
 }
 
@@ -143,7 +161,7 @@ func ns(v sql.NullString) *string {
 	return nil
 }
 
-func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) (Node, string, error) {
+func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string, error) {
 	var r singboxRow
 	err := db.GetContext(ctx, &r, `
 		SELECT i.tag, COALESCE(i.alias,'') AS alias, i.port, i.protocol, i.role, i.relay_mode, i.uuid, i.flow, i.password, i.sni,
@@ -156,7 +174,7 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) (Node, string, e
 		       u.transport_path AS upstream_transport_path, u.transport_host AS upstream_transport_host,
 		       u.ss_method AS upstream_ss_method, u.extra_json AS upstream_extra_json,
 		       c.domain AS cert_domain, uc.domain AS upstream_cert_domain,
-		       s.name AS srv_name, s.ssh_host AS srv_host, s.country_code AS srv_country
+		       s.name AS srv_name, s.ssh_host AS srv_host, COALESCE(s.entry_ips,'[]') AS srv_entry_ips, s.country_code AS srv_country
 		  FROM singbox_inbounds i
 		  JOIN servers s ON s.id=i.server_id
 		  LEFT JOIN singbox_inbounds u ON u.id=i.upstream_inbound_id
@@ -165,21 +183,23 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) (Node, string, e
 		 WHERE i.id=$1`, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return Node{}, fmt.Sprintf("singbox inbound %d not found", id), nil
+			return nil, fmt.Sprintf("singbox inbound %d not found", id), nil
 		}
-		return Node{}, "", err
+		return nil, "", err
 	}
-	if !r.SrvHost.Valid || r.SrvHost.String == "" {
-		return Node{}, fmt.Sprintf("singbox %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
+	entries := serversvc.EffectiveEntries(r.SrvHost.String, r.SrvEntryIPs)
+	if len(entries) == 0 {
+		return nil, fmt.Sprintf("singbox %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
 	}
+	var lite singboxLite
 	if r.Role == "relay" && r.RelayMode == "forward" {
 		// Forward relays are transparent forwarders: the client connects to the
 		// relay's host:port but speaks the LANDING's protocol/creds. Build the
 		// node from the upstream landing, keeping the relay's own server:port.
 		if !r.UpProtocol.Valid || r.UpProtocol.String == "" {
-			return Node{}, fmt.Sprintf("singbox %s on %s: forward relay upstream landing missing, skipped", r.Tag, r.SrvName), nil
+			return nil, fmt.Sprintf("singbox %s on %s: forward relay upstream landing missing, skipped", r.Tag, r.SrvName), nil
 		}
-		n := singboxInboundToNode(singboxLite{
+		lite = singboxLite{
 			Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.UpProtocol.String, Role: r.Role, RelayMode: r.RelayMode,
 			UUID: ns(r.UpUUID), Flow: ns(r.UpFlow), Password: ns(r.UpPassword), SNI: stringPtr(fallbackSNI(r.UpSNI, r.UpCertDomain.String)),
 			RealityPublicKey: ns(r.UpRealityPub), RealityShortID: ns(r.UpRealitySID),
@@ -188,20 +208,26 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) (Node, string, e
 			Insecure:          certVerificationInsecure(r.UpProtocol.String, r.UpCertDomain.String, r.UpSNI),
 			SSHForwardEnabled: r.SSHForwardEnabled, SSHHost: r.SSHHost, SSHPort: r.SSHPort,
 			SSHUsername: r.SSHUsername, SSHPrivateKey: r.SSHPrivateKey, SSHUseLocalhost: r.SSHUseLocalhost,
-		}, serverLite{Name: r.SrvName, Host: r.SrvHost.String, Country: r.SrvCountry.String})
-		return n, "", nil
+		}
+	} else {
+		lite = singboxLite{
+			Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.Protocol, Role: r.Role, RelayMode: r.RelayMode,
+			UUID: ns(r.UUID), Flow: ns(r.Flow), Password: ns(r.Password), SNI: stringPtr(fallbackSNI(r.SNI, r.CertDomain.String)),
+			RealityPublicKey: ns(r.RealityPub), RealityShortID: ns(r.RealitySID),
+			TransportPath: ns(r.TransportPath), TransportHost: ns(r.TransportHost),
+			SSMethod: ns(r.SSMethod), ExtraJSON: ns(r.ExtraJSON),
+			Insecure:          certVerificationInsecure(r.Protocol, r.CertDomain.String, r.SNI),
+			SSHForwardEnabled: r.SSHForwardEnabled, SSHHost: r.SSHHost, SSHPort: r.SSHPort,
+			SSHUsername: r.SSHUsername, SSHPrivateKey: r.SSHPrivateKey, SSHUseLocalhost: r.SSHUseLocalhost,
+		}
 	}
-	n := singboxInboundToNode(singboxLite{
-		Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.Protocol, Role: r.Role, RelayMode: r.RelayMode,
-		UUID: ns(r.UUID), Flow: ns(r.Flow), Password: ns(r.Password), SNI: stringPtr(fallbackSNI(r.SNI, r.CertDomain.String)),
-		RealityPublicKey: ns(r.RealityPub), RealityShortID: ns(r.RealitySID),
-		TransportPath: ns(r.TransportPath), TransportHost: ns(r.TransportHost),
-		SSMethod: ns(r.SSMethod), ExtraJSON: ns(r.ExtraJSON),
-		Insecure:          certVerificationInsecure(r.Protocol, r.CertDomain.String, r.SNI),
-		SSHForwardEnabled: r.SSHForwardEnabled, SSHHost: r.SSHHost, SSHPort: r.SSHPort,
-		SSHUsername: r.SSHUsername, SSHPrivateKey: r.SSHPrivateKey, SSHUseLocalhost: r.SSHUseLocalhost,
-	}, serverLite{Name: r.SrvName, Host: r.SrvHost.String, Country: r.SrvCountry.String})
-	return n, "", nil
+	out := make([]Node, 0, len(entries))
+	for _, entry := range entries {
+		n := singboxInboundToNode(lite, serverLite{Name: r.SrvName, Host: entry.Host, Country: r.SrvCountry.String})
+		n.Name = appendEntryLabel(n.Name, entry.Label)
+		out = append(out, n)
+	}
+	return out, "", nil
 }
 
 func stringPtr(s string) *string {
@@ -231,7 +257,7 @@ func certVerificationInsecure(protocol, certDomain string, sni sql.NullString) b
 	return !certMatchesSNI(certDomain, sni.String)
 }
 
-func collectMieru(ctx context.Context, db *sqlx.DB, id int64) (Node, string, error) {
+func collectMieru(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string, error) {
 	var r struct {
 		Tag           string         `db:"tag"`
 		Alias         string         `db:"alias"`
@@ -244,42 +270,48 @@ func collectMieru(ctx context.Context, db *sqlx.DB, id int64) (Node, string, err
 		HandshakeMode string         `db:"handshake_mode"`
 		SrvName       string         `db:"srv_name"`
 		SrvHost       sql.NullString `db:"srv_host"`
+		SrvEntryIPs   string         `db:"srv_entry_ips"`
 		SrvCountry    sql.NullString `db:"srv_country"`
 	}
 	err := db.GetContext(ctx, &r, `
 		SELECT i.tag, i.alias, i.port, i.protocol, i.username, i.password,
 		       i.mtu, i.multiplexing, i.handshake_mode,
-		       s.name AS srv_name, s.ssh_host AS srv_host, s.country_code AS srv_country
+		       s.name AS srv_name, s.ssh_host AS srv_host, COALESCE(s.entry_ips,'[]') AS srv_entry_ips, s.country_code AS srv_country
 		  FROM mieru_inbounds i
 		  JOIN servers s ON s.id=i.server_id
 		 WHERE i.id=$1`, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return Node{}, fmt.Sprintf("mieru inbound %d not found", id), nil
+			return nil, fmt.Sprintf("mieru inbound %d not found", id), nil
 		}
-		return Node{}, "", err
+		return nil, "", err
 	}
-	if !r.SrvHost.Valid || r.SrvHost.String == "" {
-		return Node{}, fmt.Sprintf("mieru inbound %s has no server host", r.Tag), nil
+	entries := serversvc.EffectiveEntries(r.SrvHost.String, r.SrvEntryIPs)
+	if len(entries) == 0 {
+		return nil, fmt.Sprintf("mieru inbound %s has no server host", r.Tag), nil
 	}
 	transport := r.Protocol
 	if transport == "BOTH" {
 		transport = "TCP"
 	}
-	n := Node{
-		Name:     aliasOrDefault(r.Alias, serverLite{Name: r.SrvName, Host: r.SrvHost.String, Country: r.SrvCountry.String}, "mieru"),
-		Protocol: "mieru",
-		Server:   r.SrvHost.String,
-		Port:     r.Port,
-		Country:  r.SrvCountry.String,
-		Password: r.Password,
-		Extra: map[string]any{
-			"username":       r.Username,
-			"transport":      transport,
-			"multiplexing":   r.Multiplexing,
-			"handshake_mode": r.HandshakeMode,
-			"mtu":            r.MTU,
-		},
+	out := make([]Node, 0, len(entries))
+	for _, entry := range entries {
+		baseName := aliasOrDefault(r.Alias, serverLite{Name: r.SrvName, Host: entry.Host, Country: r.SrvCountry.String}, "mieru")
+		out = append(out, Node{
+			Name:     appendEntryLabel(baseName, entry.Label),
+			Protocol: "mieru",
+			Server:   entry.Host,
+			Port:     r.Port,
+			Country:  r.SrvCountry.String,
+			Password: r.Password,
+			Extra: map[string]any{
+				"username":       r.Username,
+				"transport":      transport,
+				"multiplexing":   r.Multiplexing,
+				"handshake_mode": r.HandshakeMode,
+				"mtu":            r.MTU,
+			},
+		})
 	}
-	return n, "", nil
+	return out, "", nil
 }

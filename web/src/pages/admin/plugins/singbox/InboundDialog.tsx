@@ -10,7 +10,7 @@ import {
 import { useUI } from '@/store/ui'
 import {
   listSingboxCerts, listSingboxInbounds, createSingboxInbound, patchSingboxInbound,
-  generateX25519, generateShortID, listPluginHosts,
+  generateX25519, generateShortID, generateSingboxWGKeypair, listPluginHosts,
   type SingboxInbound, type SingboxProtocol,
 } from '@/api/plugins'
 import { randomUUID, randomPort, randomPassword, randomSSKey } from '../xray/templates'
@@ -39,6 +39,7 @@ const PROTOCOLS: { value: SingboxProtocol; label: string }[] = [
   { value: 'shadowsocks-2022',       label: 'Shadowsocks 2022' },
   { value: 'snell-v5',               label: 'Snell v5' },
   { value: 'snell-v6',               label: 'Snell v6' },
+  { value: 'wireguard',              label: 'WireGuard (Endpoint)' },
 ]
 
 const SS_METHODS = [
@@ -177,6 +178,18 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
     typeof initialExtra.mode === 'string' ? initialExtra.mode : SNELL_MODES[0],
   )
 
+  // WireGuard endpoint (server_private_key / server_public_key / address / mtu)
+  const [wgAddress, setWGAddress] = useState<string>(
+    typeof initialExtra.address === 'string' ? initialExtra.address : '',
+  )
+  const [wgMTU, setWGMTU] = useState<string>(
+    typeof initialExtra.mtu === 'number' && initialExtra.mtu > 0 ? String(initialExtra.mtu) : '1420',
+  )
+  const [wgServerPriv, setWGServerPriv] = useState<string>('') // redacted on edit
+  const [wgServerPub, setWGServerPub] = useState<string>(
+    typeof initialExtra.server_public_key === 'string' ? initialExtra.server_public_key : '',
+  )
+
   // Surge-only SSH forwarding. The private key is the name of a key already
   // configured in Surge, never the private key material itself.
   const [sshEnabled, setSSHEnabled] = useState<boolean>(initial?.ssh_forward_enabled ?? false)
@@ -232,11 +245,18 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
   })
   const hostVersion = hosts.find((h) => h.server_id === serverID)?.deployed_version ?? null
   const hostBelow114 = !singboxMinorAtLeast(hostVersion, 1, 14)
+  const hostBelow111 = !singboxMinorAtLeast(hostVersion, 1, 11)
   // Backend refuses the create with 409 anyway (inboundNeeds114); this is
   // just so it isn't a surprise. Not a disable — the host's version can
   // change while the dialog is open. Forward relays are exempt: they
   // render as `direct` and never run snell (see isForwardRelay above).
   const snellNeedsUpgrade = !isForwardRelay && isSnell(protocol) && hostBelow114
+  const wgNeedsUpgrade = !isForwardRelay && protocol === 'wireguard' && hostBelow111
+  const upstreamIsWireGuard =
+    role === 'relay' && landingSource === 'existing' && selectedLanding?.protocol === 'wireguard'
+  useEffect(() => {
+    if (upstreamIsWireGuard && relayMode !== 'forward') setRelayMode('forward')
+  }, [upstreamIsWireGuard, relayMode])
   // A proxy relay dialing a snell landing gets a {"type":"snell"} OUTBOUND
   // on *this* host (render.go renderRelayOutbound), which a 1.13 binary
   // rejects outright. inboundNeeds114 / the create pre-flight are
@@ -310,6 +330,20 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
         // knows two keys, and an API client is free to have put others there.
         if (protocol === 'snell-v5') body.extra = JSON.stringify({ ...initialExtra, obfs_mode: snellObfs })
         if (protocol === 'snell-v6') body.extra = JSON.stringify({ ...initialExtra, mode: snellMode })
+        if (protocol === 'wireguard') {
+          const wgExtra: Record<string, unknown> = {
+            ...initialExtra,
+            address: wgAddress.trim(),
+            mtu: Number(wgMTU) || 1420,
+          }
+          if (wgServerPriv.trim()) {
+            wgExtra.server_private_key = wgServerPriv.trim()
+            if (wgServerPub.trim()) wgExtra.server_public_key = wgServerPub.trim()
+          } else if (isEdit) {
+            delete wgExtra.server_private_key
+          }
+          body.extra = JSON.stringify(wgExtra)
+        }
       }
 
       if (isEdit) {
@@ -354,6 +388,16 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
     try {
       const r = await generateShortID()
       setShortID(r.short_id)
+    } catch (e) {
+      toast('error', String((e as Error)?.message ?? e))
+    }
+  }
+
+  async function genWGKeypair() {
+    try {
+      const kp = await generateSingboxWGKeypair()
+      setWGServerPriv(kp.private_key)
+      setWGServerPub(kp.public_key)
     } catch (e) {
       toast('error', String((e as Error)?.message ?? e))
     }
@@ -520,6 +564,7 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
                         variant={relayMode === 'proxy' ? 'default' : 'outline'}
                         aria-pressed={relayMode === 'proxy'}
                         onClick={() => setRelayMode('proxy')}
+                        disabled={upstreamIsWireGuard}
                       >
                         {t('singbox.inbound_dialog.mode_proxy', 'Proxy')}
                       </Button>
@@ -574,6 +619,12 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
           {snellNeedsUpgrade && (
             <p className="text-xs text-warn">
               {t('singbox.inbound_dialog.snell_needs_114', 'Snell requires sing-box 1.14+ on this host — upgrade it on the Deploy tab first.')}
+            </p>
+          )}
+
+          {wgNeedsUpgrade && (
+            <p className="text-xs text-warn">
+              {t('singbox.inbound_dialog.wg_needs_111', 'WireGuard Endpoint requires sing-box 1.11+ on this host — upgrade it on the Deploy tab first.')}
             </p>
           )}
 
@@ -684,6 +735,73 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
                   ))}
                 </select>
               </div>
+            )}
+
+            {/* ── WireGuard Endpoint fields ── */}
+            {protocol === 'wireguard' && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className={labelCls} htmlFor="ib-wg-addr">
+                      {t('singbox.wg.subnet_label', 'Tunnel subnet (CIDR)')}
+                    </Label>
+                    <Input
+                      id="ib-wg-addr"
+                      className={inputCls}
+                      value={wgAddress}
+                      onChange={(e) => setWGAddress(e.target.value)}
+                      placeholder={t('singbox.wg.subnet_placeholder', 'Auto (e.g. 10.67.0.1/24)')}
+                    />
+                  </div>
+                  <div>
+                    <Label className={labelCls} htmlFor="ib-wg-mtu">
+                      {t('singbox.wg.mtu_label', 'MTU')}
+                    </Label>
+                    <Input
+                      id="ib-wg-mtu"
+                      className={inputCls}
+                      value={wgMTU}
+                      onChange={(e) => setWGMTU(e.target.value)}
+                      placeholder="1420"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label className={labelCls}>
+                    {t('singbox.wg.server_keypair_label', 'Server keypair (optional on create — auto-generated if blank)')}
+                  </Label>
+                  <div className="flex gap-2">
+                    <div className="flex-1">
+                      <Label htmlFor="ib-wg-priv" className="sr-only">server private key</Label>
+                      <Input
+                        id="ib-wg-priv"
+                        className={inputCls + ' w-full text-2xs'}
+                        value={wgServerPriv}
+                        onChange={(e) => setWGServerPriv(e.target.value)}
+                        placeholder={isEdit
+                          ? t('singbox.wg.priv_keep_placeholder', 'leave blank to keep existing')
+                          : t('singbox.wg.priv_auto_placeholder', 'auto-generated')}
+                      />
+                    </div>
+                    <div className="flex-1">
+                      <Label htmlFor="ib-wg-pub" className="sr-only">server public key</Label>
+                      <Input
+                        id="ib-wg-pub"
+                        readOnly
+                        className={inputCls + ' w-full text-2xs'}
+                        value={wgServerPub}
+                        placeholder={t('singbox.wg.pub_placeholder', 'public key')}
+                      />
+                    </div>
+                    <Button type="button" variant="outline" size="sm" onClick={genWGKeypair}>
+                      {t('singbox.inbound_dialog.generate_button', 'Generate')}
+                    </Button>
+                  </div>
+                  <p className="text-2xs text-muted-foreground mt-0.5">
+                    {t('singbox.wg.create_peer_hint', 'Creates an initial default peer automatically. Add per-device peers via the Peers button so multiple clients never disconnect each other.')}
+                  </p>
+                </div>
+              </>
             )}
 
             {/* ── REALITY fields ── */}

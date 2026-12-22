@@ -62,6 +62,29 @@ func AssembleAndDeploy(ctx context.Context, deps plugins.Deps, serverID int64) e
 	if err := checkSnellVersionGate(ctx, deps.DB, serverID, mine); err != nil {
 		return err
 	}
+	if err := checkWireGuardVersionGate(ctx, deps.DB, serverID, mine); err != nil {
+		return err
+	}
+
+	// Load WireGuard peers for any wireguard endpoint on this server.
+	wgIDs := make([]int64, 0)
+	for _, v := range mine {
+		if isWireGuardEndpoint(v.Protocol, v.Role, v.RelayMode) {
+			wgIDs = append(wgIDs, v.ID)
+		}
+	}
+	if len(wgIDs) > 0 {
+		ps := &WGPeerStore{DB: deps.DB}
+		peersByInbound, err := ps.ListByInbounds(ctx, wgIDs)
+		if err != nil {
+			return fmt.Errorf("load wireguard peers: %w", err)
+		}
+		for i := range mine {
+			if peers, ok := peersByInbound[mine[i].ID]; ok {
+				mine[i].WGPeers = peers
+			}
+		}
+	}
 
 	// Ensure the state dir exists before sing-box tries to open
 	// cache.db there. systemd's StateDirectory= would create it on

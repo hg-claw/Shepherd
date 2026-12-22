@@ -39,6 +39,7 @@ func RenderServerConfig(inbounds []InboundView, certs []CertView) ([]byte, error
 	}
 
 	inboundsJSON := make([]any, 0, len(inbounds))
+	endpointsJSON := make([]any, 0)
 	outbounds := make([]any, 0)
 	routeRules := make([]any, 0)
 	// v2RayStatsInbounds is the list passed to experimental.v2ray_api.stats.inbounds.
@@ -49,11 +50,19 @@ func RenderServerConfig(inbounds []InboundView, certs []CertView) ([]byte, error
 	hasLanding := false
 
 	for _, in := range inbounds {
-		ib, err := renderInbound(in, certsByID)
-		if err != nil {
-			return nil, fmt.Errorf("inbound %s: %w", in.Tag, err)
+		if isWireGuardEndpoint(in.Protocol, in.Role, in.RelayMode) {
+			ep, err := renderWireGuardEndpoint(in)
+			if err != nil {
+				return nil, fmt.Errorf("endpoint %s: %w", in.Tag, err)
+			}
+			endpointsJSON = append(endpointsJSON, ep)
+		} else {
+			ib, err := renderInbound(in, certsByID)
+			if err != nil {
+				return nil, fmt.Errorf("inbound %s: %w", in.Tag, err)
+			}
+			inboundsJSON = append(inboundsJSON, ib)
 		}
-		inboundsJSON = append(inboundsJSON, ib)
 		v2RayStatsInbounds = append(v2RayStatsInbounds, in.Tag)
 		if in.Role == "landing" {
 			hasLanding = true
@@ -185,7 +194,47 @@ func RenderServerConfig(inbounds []InboundView, certs []CertView) ([]byte, error
 			},
 		},
 	}
+	if len(endpointsJSON) > 0 {
+		cfg["endpoints"] = endpointsJSON
+	}
 	return json.MarshalIndent(cfg, "", "  ")
+}
+
+func renderWireGuardEndpoint(in InboundView) (map[string]any, error) {
+	wgCfg, err := parseWGExtra(in.ExtraJSON)
+	if err != nil {
+		return nil, err
+	}
+	if wgCfg.ServerPrivateKey == "" {
+		return nil, errors.New("wireguard server_private_key required")
+	}
+	if wgCfg.Address == "" {
+		wgCfg.Address = defaultWGSubnet
+	}
+	peers := make([]any, 0, len(in.WGPeers))
+	for _, peer := range in.WGPeers {
+		pm := map[string]any{
+			"public_key":  peer.ClientPublicKey,
+			"allowed_ips": []any{peer.ClientIP},
+		}
+		if peer.PresharedKey != "" {
+			pm["pre_shared_key"] = peer.PresharedKey
+		}
+		if res := parseWGReservedInts(peer.Reserved); len(res) == 3 {
+			pm["reserved"] = res
+		}
+		peers = append(peers, pm)
+	}
+	return map[string]any{
+		"type":        "wireguard",
+		"tag":         in.Tag,
+		"system":      false,
+		"mtu":         wgCfg.MTU,
+		"address":     []any{wgCfg.Address},
+		"listen_port": in.Port,
+		"private_key": wgCfg.ServerPrivateKey,
+		"peers":       peers,
+	}, nil
 }
 
 // renderInbound dispatches to the per-protocol renderer.

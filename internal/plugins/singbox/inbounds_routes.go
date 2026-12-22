@@ -29,7 +29,7 @@ func isValidProtocol(p string) bool {
 		"vmess-tcp", "vmess-http", "vmess-quic", "vmess-ws-tls", "vmess-h2-tls", "vmess-httpupgrade-tls",
 		"trojan-tls", "trojan-ws-tls", "trojan-h2-tls", "trojan-httpupgrade-tls",
 		"hysteria2", "tuic-v5", "anytls", "shadowsocks-2022",
-		"snell-v5", "snell-v6",
+		"snell-v5", "snell-v6", "wireguard",
 	} {
 		if p == v {
 			return true
@@ -147,6 +147,9 @@ func validatePostInbound(ctx context.Context, store *InboundStore, body postInbo
 			if upstream.Role != "landing" {
 				return fmt.Errorf("upstream inbound %d is not a landing (role=%s)", upstream.ID, upstream.Role)
 			}
+			if upstream.Protocol == "wireguard" && body.RelayMode != "forward" {
+				return errors.New("wireguard landings only support relay_mode=forward")
+			}
 		}
 	} else if strings.TrimSpace(body.CustomUpstreamURL) != "" || body.UpstreamInboundID != nil {
 		return errors.New("landing cannot have an upstream inbound or custom landing URL")
@@ -222,7 +225,7 @@ func inboundToMap(v InboundView) map[string]any {
 		"transport_host":           v.TransportHost,
 		"alter_id":                 v.AlterID,
 		"ss_method":                v.SSMethod,
-		"extra_json":               v.ExtraJSON,
+		"extra_json":               inboundExtraForAPI(v),
 		"upstream_inbound_id":      v.UpstreamInboundID,
 		"custom_upstream_url":      v.CustomUpstreamURL,
 		"relay_mode":               v.RelayMode,
@@ -244,7 +247,20 @@ func inboundToMap(v InboundView) map[string]any {
 	if v.UpstreamServerName.Valid {
 		m["upstream_server_name"] = v.UpstreamServerName.String
 	}
+	if v.UpstreamProtocol.Valid {
+		m["upstream_protocol"] = v.UpstreamProtocol.String
+	}
+	if v.Protocol == "wireguard" {
+		m["wg_peer_count"] = len(v.WGPeers)
+	}
 	return m
+}
+
+func inboundExtraForAPI(v InboundView) *string {
+	if v.Protocol == "wireguard" {
+		return sanitizeWGExtraForAPI(v.ExtraJSON)
+	}
+	return v.ExtraJSON
 }
 
 func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
@@ -277,6 +293,24 @@ func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
 				return
 			}
 		}
+		if inboundNeeds111(body.Protocol, body.Role, body.RelayMode) {
+			if err := wireguardVersionGate(r.Context(), deps.DB, body.ServerID, []string{body.Protocol}); err != nil {
+				writeErr(w, 409, err.Error())
+				return
+			}
+		}
+		extraJSON := body.Extra
+		var wgCfg WGExtra
+		isWGEndpoint := isWireGuardEndpoint(body.Protocol, body.Role, body.RelayMode)
+		if isWGEndpoint {
+			existingOnServer, _ := store.ListByServer(r.Context(), body.ServerID)
+			var err error
+			extraJSON, wgCfg, err = prepareWGExtraForCreate(body.Extra, existingOnServer)
+			if err != nil {
+				writeErr(w, 409, err.Error())
+				return
+			}
+		}
 		in := Inbound{
 			ServerID:               body.ServerID,
 			Tag:                    store.GenerateTag(body.Role),
@@ -298,7 +332,7 @@ func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
 			TransportHost:          body.TransportHost,
 			AlterID:                body.AlterID,
 			SSMethod:               body.SSMethod,
-			ExtraJSON:              body.Extra,
+			ExtraJSON:              extraJSON,
 			UpstreamInboundID:      body.UpstreamInboundID,
 			CustomUpstreamURL:      strings.TrimSpace(body.CustomUpstreamURL),
 			RelayMode:              body.RelayMode,
@@ -314,11 +348,38 @@ func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		if isWGEndpoint {
+			ps := &WGPeerStore{DB: deps.DB}
+			priv, pub, err := GenerateWGKeypair()
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			clientIP, err := nextFreeWGPeerIP(wgCfg.Address, nil)
+			if err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			if _, err := ps.Insert(r.Context(), WGPeer{
+				InboundID:        id,
+				Name:             "default",
+				ClientPrivateKey: priv,
+				ClientPublicKey:  pub,
+				ClientIP:         clientIP,
+			}); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+		}
 		asyncDeploy(deps, body.ServerID)
 		views, _ := store.ListAllWithUpstream(r.Context())
 		for _, v := range views {
 			if v.ID == id {
-				writeJSON(w, 201, inboundToMap(v))
+				m := inboundToMap(v)
+				if isWGEndpoint {
+					m["wg_peer_count"] = 1
+				}
+				writeJSON(w, 201, m)
 				return
 			}
 		}
@@ -334,6 +395,7 @@ func getInboundsHandler(deps plugins.Deps) http.HandlerFunc {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		peerCounts, _ := (&WGPeerStore{DB: deps.DB}).CountByInbound(r.Context())
 		filter := r.URL.Query().Get("server_id")
 		out := []map[string]any{}
 		for _, v := range views {
@@ -343,7 +405,11 @@ func getInboundsHandler(deps plugins.Deps) http.HandlerFunc {
 					continue
 				}
 			}
-			out = append(out, inboundToMap(v))
+			m := inboundToMap(v)
+			if v.Protocol == "wireguard" {
+				m["wg_peer_count"] = peerCounts[v.ID]
+			}
+			out = append(out, m)
 		}
 		writeJSON(w, 200, out)
 	}
@@ -469,6 +535,14 @@ func patchInboundHandler(deps plugins.Deps) http.HandlerFunc {
 				writeErr(w, 409, "snell v6 psk length must be between 12 and 255 bytes")
 				return
 			}
+		}
+		if isWireGuardEndpoint(row.Protocol, row.Role, row.RelayMode) && patch.ExtraJSON != nil {
+			merged, err := mergeWGExtraForPatch(row.ExtraJSON, patch.ExtraJSON)
+			if err != nil {
+				writeErr(w, 409, err.Error())
+				return
+			}
+			patch.ExtraJSON = merged
 		}
 		sshEnabled := row.SSHForwardEnabled
 		if patch.SSHForwardEnabled != nil {

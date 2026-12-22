@@ -26,6 +26,7 @@ func loadMigrations(driver shepdb.Driver) []plugins.Migration {
 		"0007_inbound_alias.up.sql",
 		"0008_ssh_forward.up.sql",
 		"0009_custom_relay_landing.up.sql",
+		"0010_wg_peers.up.sql",
 	}
 	subdir := "sqlite"
 	if driver == shepdb.DriverPostgres {

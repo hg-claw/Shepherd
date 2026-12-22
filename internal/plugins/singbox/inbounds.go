@@ -79,6 +79,7 @@ type InboundView struct {
 	UpstreamSSMethod         sql.NullString `db:"upstream_ss_method"`
 	UpstreamExtraJSON        sql.NullString `db:"upstream_extra_json"`
 	UpstreamCertDomain       sql.NullString `db:"upstream_cert_domain"`
+	WGPeers                  []WGPeer       `db:"-"`
 }
 
 // InboundPatch carries mutable fields for Update. nil pointer = leave unchanged.

@@ -3,6 +3,7 @@ package subgen
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +14,14 @@ import (
 )
 
 func CollectNodes(ctx context.Context, db *sqlx.DB, sels []Selection) ([]Node, []string, error) {
+	// Count how many distinct peers from the same singbox inbound appear in this
+	// subscription so we can suffix peer names only when needed for clarity.
+	peerCountByInbound := map[int64]int{}
+	for _, sel := range sels {
+		if sel.Source == "singbox" && sel.PeerID > 0 {
+			peerCountByInbound[sel.InboundID]++
+		}
+	}
 	var nodes []Node
 	var warns []string
 	for _, sel := range sels {
@@ -28,7 +37,7 @@ func CollectNodes(ctx context.Context, db *sqlx.DB, sels []Selection) ([]Node, [
 				nodes = append(nodes, ns...)
 			}
 		case "singbox":
-			ns, w, err := collectSingbox(ctx, db, sel.InboundID)
+			ns, w, err := collectSingbox(ctx, db, sel.InboundID, sel.PeerID, peerCountByInbound[sel.InboundID] > 1)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -128,6 +137,7 @@ type singboxRow struct {
 	TransportHost     sql.NullString `db:"transport_host"`
 	SSMethod          sql.NullString `db:"ss_method"`
 	ExtraJSON         sql.NullString `db:"extra_json"`
+	UpInboundID       sql.NullInt64  `db:"upstream_inbound_id"`
 	UpProtocol        sql.NullString `db:"upstream_protocol"`
 	UpUUID            sql.NullString `db:"upstream_uuid"`
 	UpFlow            sql.NullString `db:"upstream_flow"`
@@ -161,12 +171,12 @@ func ns(v sql.NullString) *string {
 	return nil
 }
 
-func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string, error) {
+func collectSingbox(ctx context.Context, db *sqlx.DB, id, peerID int64, includePeerName bool) ([]Node, string, error) {
 	var r singboxRow
 	err := db.GetContext(ctx, &r, `
 		SELECT i.tag, COALESCE(i.alias,'') AS alias, i.port, i.protocol, i.role, i.relay_mode, i.uuid, i.flow, i.password, i.sni,
 		       i.reality_public_key, i.reality_short_id, i.transport_path, i.transport_host,
-		       i.ss_method, i.extra_json,
+		       i.ss_method, i.extra_json, i.upstream_inbound_id,
 		       i.ssh_forward_enabled, i.ssh_host, i.ssh_port, i.ssh_username, i.ssh_private_key, i.ssh_use_localhost,
 		       u.protocol AS upstream_protocol, u.uuid AS upstream_uuid, u.flow AS upstream_flow,
 		       u.password AS upstream_password, u.sni AS upstream_sni,
@@ -191,14 +201,28 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string,
 	if len(entries) == 0 {
 		return nil, fmt.Sprintf("singbox %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
 	}
-	var lite singboxLite
-	if r.Role == "relay" && r.RelayMode == "forward" {
-		// Forward relays are transparent forwarders: the client connects to the
-		// relay's host:port but speaks the LANDING's protocol/creds. Build the
-		// node from the upstream landing, keeping the relay's own server:port.
+	isForward := r.Role == "relay" && r.RelayMode == "forward"
+	effectiveProto := r.Protocol
+	wgOwnerInboundID := id
+	wgExtraRaw := r.ExtraJSON
+	if isForward {
 		if !r.UpProtocol.Valid || r.UpProtocol.String == "" {
 			return nil, fmt.Sprintf("singbox %s on %s: forward relay upstream landing missing, skipped", r.Tag, r.SrvName), nil
 		}
+		effectiveProto = r.UpProtocol.String
+		if r.UpInboundID.Valid {
+			wgOwnerInboundID = r.UpInboundID.Int64
+		}
+		wgExtraRaw = r.UpExtraJSON
+	}
+	if effectiveProto == "wireguard" {
+		return collectSingboxWireGuard(ctx, db, r, wgOwnerInboundID, peerID, wgExtraRaw.String, entries, includePeerName)
+	}
+	var lite singboxLite
+	if isForward {
+		// Forward relays are transparent forwarders: the client connects to the
+		// relay's host:port but speaks the LANDING's protocol/creds. Build the
+		// node from the upstream landing, keeping the relay's own server:port.
 		lite = singboxLite{
 			Tag: r.Tag, Alias: r.Alias, Port: r.Port, Protocol: r.UpProtocol.String, Role: r.Role, RelayMode: r.RelayMode,
 			UUID: ns(r.UpUUID), Flow: ns(r.UpFlow), Password: ns(r.UpPassword), SNI: stringPtr(fallbackSNI(r.UpSNI, r.UpCertDomain.String)),
@@ -226,6 +250,77 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id int64) ([]Node, string,
 		n := singboxInboundToNode(lite, serverLite{Name: r.SrvName, Host: entry.Host, Country: r.SrvCountry.String})
 		n.Name = appendEntryLabel(n.Name, entry.Label)
 		out = append(out, n)
+	}
+	return out, "", nil
+}
+
+func collectSingboxWireGuard(
+	ctx context.Context,
+	db *sqlx.DB,
+	r singboxRow,
+	wgOwnerInboundID, peerID int64,
+	wgExtraJSON string,
+	entries []serversvc.EntryIP,
+	includePeerName bool,
+) ([]Node, string, error) {
+	if peerID <= 0 {
+		return nil, fmt.Sprintf("singbox wireguard %s on %s: no peer selected, skipped", r.Tag, r.SrvName), nil
+	}
+	var wgMeta struct {
+		ServerPublicKey string `json:"server_public_key"`
+		MTU             int    `json:"mtu"`
+	}
+	if err := json.Unmarshal([]byte(wgExtraJSON), &wgMeta); err != nil || strings.TrimSpace(wgMeta.ServerPublicKey) == "" {
+		return nil, fmt.Sprintf("singbox wireguard %s on %s: missing server public key, skipped", r.Tag, r.SrvName), nil
+	}
+	var peer struct {
+		Name             string `db:"name"`
+		ClientPrivateKey string `db:"client_private_key"`
+		PresharedKey     string `db:"preshared_key"`
+		ClientIP         string `db:"client_ip"`
+		Reserved         string `db:"reserved"`
+	}
+	err := db.GetContext(ctx, &peer, `
+		SELECT name, client_private_key, preshared_key, client_ip, reserved
+		  FROM singbox_wg_peers
+		 WHERE id=$1 AND inbound_id=$2`, peerID, wgOwnerInboundID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Sprintf("singbox wireguard %s peer %d not found, skipped", r.Tag, peerID), nil
+		}
+		return nil, "", err
+	}
+	mtu := wgMeta.MTU
+	if mtu <= 0 {
+		mtu = 1420
+	}
+	out := make([]Node, 0, len(entries))
+	for _, entry := range entries {
+		extra := map[string]any{
+			"private_key": peer.ClientPrivateKey,
+			"public_key":  strings.TrimSpace(wgMeta.ServerPublicKey),
+			"ip":          peer.ClientIP,
+			"mtu":         mtu,
+			"udp":         true,
+		}
+		if peer.PresharedKey != "" {
+			extra["preshared_key"] = peer.PresharedKey
+		}
+		if peer.Reserved != "" {
+			extra["reserved"] = peer.Reserved
+		}
+		baseName := aliasOrDefault(r.Alias, serverLite{Name: r.SrvName, Host: entry.Host, Country: r.SrvCountry.String}, "wireguard")
+		if includePeerName && strings.TrimSpace(peer.Name) != "" {
+			baseName += " (" + strings.TrimSpace(peer.Name) + ")"
+		}
+		out = append(out, Node{
+			Name:     appendEntryLabel(baseName, entry.Label),
+			Protocol: "wireguard",
+			Server:   entry.Host,
+			Port:     r.Port,
+			Country:  r.SrvCountry.String,
+			Extra:    extra,
+		})
 	}
 	return out, "", nil
 }

@@ -20,6 +20,14 @@ export interface SubgenSubscription {
 export interface SubgenSelection {
   source: 'xray' | 'singbox' | 'mieru'
   inbound_id: number
+  peer_id?: number
+}
+
+export interface SubgenWGPeerUsage {
+  peer_id: number
+  inbound_id: number
+  subscription_id: number
+  subscription_name: string
 }
 
 
@@ -90,3 +98,6 @@ export const previewSubgenTemplate = (
 // listSubgenOixGroups returns the ordered selectable oixCloud service-group names.
 export const listSubgenOixGroups = (): Promise<string[]> =>
   api.get<string[]>(`${BASE}/oix-groups`)
+
+export const listSubgenWGPeerUsage = (): Promise<SubgenWGPeerUsage[]> =>
+  api.get<SubgenWGPeerUsage[]>(`${BASE}/wg-peer-usage`)

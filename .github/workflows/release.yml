@@ -15,7 +15,86 @@ permissions:
   packages: write     # for ghcr.io image push
 
 jobs:
+  # Stage 1a: build the platform-independent web bundle ONCE (reused by both
+  # Linux server binaries and Docker images instead of building 4 times).
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+      - name: Install + build web
+        run: cd web && npm ci --prefer-offline --no-audit --no-fund && npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: internal/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  # Stage 1b: cross-compile all 4 pure-Go agents (CGO_ENABLED=0) ONCE in
+  # parallel, and package the two darwin agent tarballs right here.
+  agents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+          cache: true
+      - name: Resolve version
+        run: echo "VERSION=${{ github.event.inputs.tag || github.ref_name }}" >> $GITHUB_ENV
+      - name: Cross-compile agents in parallel (linux+darwin × amd64+arm64)
+        run: |
+          set -euo pipefail
+          pids=()
+          for goos in linux darwin; do
+            for goarch in amd64 arm64; do
+              (
+                GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -trimpath \
+                  -ldflags "-s -w -X github.com/hg-claw/Shepherd/internal/agentconfig.BuildVersion=${VERSION}" \
+                  -o "internal/installer/bin/shepherd-agent-${goos}-${goarch}" ./cmd/agent
+              ) &
+              pids+=($!)
+            done
+          done
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
+          ls -lh internal/installer/bin/
+      - name: Package + checksum (darwin agent tarballs)
+        run: |
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            cp "internal/installer/bin/shepherd-agent-darwin-${arch}" dist/
+            tar -czf "dist/shepherd-agent-darwin-${arch}.tar.gz" \
+              -C dist "shepherd-agent-darwin-${arch}"
+            (cd dist && sha256sum "shepherd-agent-darwin-${arch}.tar.gz" \
+              > "shepherd-agent-darwin-${arch}.tar.gz.sha256")
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agent-bins
+          path: internal/installer/bin/shepherd-agent-*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: darwin-tarballs
+          path: |
+            dist/shepherd-agent-darwin-amd64.tar.gz
+            dist/shepherd-agent-darwin-amd64.tar.gz.sha256
+            dist/shepherd-agent-darwin-arm64.tar.gz
+            dist/shepherd-agent-darwin-arm64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
+
+  # Stage 2a: native Linux server binaries (reuses prebuilt web + agents).
   binaries:
+    needs: [web, agents]
     strategy:
       matrix:
         include:
@@ -30,60 +109,45 @@ jobs:
         with:
           go-version: '1.25'
           cache: true
-      - uses: actions/setup-node@v6
+      - uses: actions/download-artifact@v8
         with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: 'web/package-lock.json'
-      - name: Install + build web (for server embed)
-        run: cd web && npm ci && npm run build
+          name: web-dist
+          path: internal/web/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-bins
+          path: internal/installer/bin
       - name: Resolve version
         run: echo "VERSION=${{ github.event.inputs.tag || github.ref_name }}" >> $GITHUB_ENV
-      - name: Cross-compile agents (linux+darwin × amd64+arm64)
-        run: |
-          for goos in linux darwin; do
-            for goarch in amd64 arm64; do
-              GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 go build -trimpath \
-                -ldflags "-s -w -X github.com/hg-claw/Shepherd/internal/agentconfig.BuildVersion=${VERSION}" \
-                -o internal/installer/bin/shepherd-agent-${goos}-${goarch} ./cmd/agent
-            done
-          done
       - name: Native server build for ${{ matrix.arch }}
         run: |
+          chmod +x internal/installer/bin/shepherd-agent-*
           mkdir -p dist
           CGO_ENABLED=1 \
             go build -trimpath \
             -ldflags "-s -w -X github.com/hg-claw/Shepherd/internal/config.BuildVersion=${VERSION}" \
-            -o dist/shepherd-server-linux-${{ matrix.arch }} \
+            -o "dist/shepherd-server-linux-${{ matrix.arch }}" \
             ./cmd/server
       - name: Package + checksum (linux server tarball)
         run: |
-          cp internal/installer/bin/shepherd-agent-linux-${{ matrix.arch }} dist/
-          tar -czf dist/shepherd-linux-${{ matrix.arch }}.tar.gz \
-            -C dist shepherd-server-linux-${{ matrix.arch }} shepherd-agent-linux-${{ matrix.arch }}
-          (cd dist && sha256sum shepherd-linux-${{ matrix.arch }}.tar.gz \
-            > shepherd-linux-${{ matrix.arch }}.tar.gz.sha256)
-      - name: Package + checksum (darwin agent tarball)
-        run: |
-          cp internal/installer/bin/shepherd-agent-darwin-${{ matrix.arch }} dist/
-          tar -czf dist/shepherd-agent-darwin-${{ matrix.arch }}.tar.gz \
-            -C dist shepherd-agent-darwin-${{ matrix.arch }}
-          (cd dist && sha256sum shepherd-agent-darwin-${{ matrix.arch }}.tar.gz \
-            > shepherd-agent-darwin-${{ matrix.arch }}.tar.gz.sha256)
+          cp "internal/installer/bin/shepherd-agent-linux-${{ matrix.arch }}" dist/
+          tar -czf "dist/shepherd-linux-${{ matrix.arch }}.tar.gz" \
+            -C dist "shepherd-server-linux-${{ matrix.arch }}" "shepherd-agent-linux-${{ matrix.arch }}"
+          (cd dist && sha256sum "shepherd-linux-${{ matrix.arch }}.tar.gz" \
+            > "shepherd-linux-${{ matrix.arch }}.tar.gz.sha256")
       - uses: actions/upload-artifact@v7
         with:
           name: bins-${{ matrix.arch }}
           path: |
             dist/shepherd-linux-${{ matrix.arch }}.tar.gz
             dist/shepherd-linux-${{ matrix.arch }}.tar.gz.sha256
-            dist/shepherd-agent-darwin-${{ matrix.arch }}.tar.gz
-            dist/shepherd-agent-darwin-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 1
 
-  # Each arch builds the image natively on its own runner — pre-fix this was
-  # one job using QEMU emulation, which made the arm64 leg take ~25 minutes
-  # because CGO + sqlite under QEMU is brutal. Each leg pushes by digest;
-  # image-manifest below combines the two digests into the multi-arch tag.
+  # Stage 2b: native per-arch Docker images (reuses prebuilt web + agents via
+  # docker/Dockerfile.release, skipping Node + agent rebuilds inside Docker).
   image:
+    needs: [web, agents]
     strategy:
       matrix:
         include:
@@ -96,6 +160,16 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: internal/web/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-bins
+          path: internal/installer/bin
+      - name: Ensure agent binaries are executable
+        run: chmod +x internal/installer/bin/shepherd-agent-*
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -109,6 +183,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          file: docker/Dockerfile.release
           platforms: ${{ matrix.platform }}
           build-args: |
             VERSION=${{ env.VERSION }}
@@ -118,7 +193,7 @@ jobs:
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
-          echo -n "${{ steps.build.outputs.digest }}" > /tmp/digests/${{ matrix.arch }}
+          echo -n "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
       - uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.arch }}
@@ -146,28 +221,28 @@ jobs:
       - name: Combine per-arch digests into multi-arch tags
         working-directory: /tmp/digests
         run: |
-          # Each digest file already contains "sha256:abc...", so we just
-          # concatenate it onto the repo ref.
           docker buildx imagetools create \
-            --tag ghcr.io/hg-claw/shepherd:${VERSION} \
-            --tag ghcr.io/hg-claw/shepherd:latest \
-            $(for f in *; do echo "ghcr.io/hg-claw/shepherd@$(cat $f)"; done)
+            --tag "ghcr.io/hg-claw/shepherd:${VERSION}" \
+            --tag "ghcr.io/hg-claw/shepherd:latest" \
+            $(for f in *; do echo "ghcr.io/hg-claw/shepherd@$(cat "$f")"; done)
       - name: Verify manifest
-        run: docker buildx imagetools inspect ghcr.io/hg-claw/shepherd:${VERSION}
+        run: docker buildx imagetools inspect "ghcr.io/hg-claw/shepherd:${VERSION}"
 
   release:
-    needs: [binaries, image-manifest]
+    needs: [agents, binaries, image-manifest]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
-          path: dist
+          path: out
           pattern: bins-*
-      - name: Flatten artifact tree
-        run: |
-          mkdir -p out
-          mv dist/bins-*/* out/
-          ls -la out/
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: darwin-tarballs
+          path: out
+      - name: List release artifacts
+        run: ls -la out/
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

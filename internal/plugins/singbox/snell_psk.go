@@ -550,8 +550,8 @@ func GenerateSnellV6LuckyPSK(ctx context.Context, profile string, length, maxAtt
 	return SnellV6LuckyPSKResult{}, errors.New("failed to find a Snell v6 Lucky PSK within max attempts")
 }
 
-// VerifySnellV6LuckyPSK checks whether an existing PSK satisfies the given
-// Lucky PSK profile ("ascii" or "popcount").
+// VerifySnellV6LuckyPSK deterministically checks whether an existing PSK
+// satisfies the given Lucky PSK profile ("ascii" or "popcount").
 func VerifySnellV6LuckyPSK(psk, profile string) bool {
 	if len(psk) < 12 || len(psk) > 255 {
 		return false
@@ -559,10 +559,8 @@ func VerifySnellV6LuckyPSK(psk, profile string) bool {
 	if profile != SnellV6PSKProfileASCII && profile != SnellV6PSKProfilePopcount {
 		return false
 	}
-	rng, err := newSnellChaCha8()
-	if err != nil {
-		return false
-	}
+	seed := blake2b.Sum256([]byte("shepherd-snell-v6-verify:" + psk))
+	rng := mrand.NewChaCha8(seed)
 	prof := newSnellV6Profile([]byte(psk))
 	if !prof.prefilter(profile) {
 		return false

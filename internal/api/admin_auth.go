@@ -45,7 +45,7 @@ func (a *AuthAPI) Login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Constant-time: spend a bcrypt comparison even when the user is unknown,
 		// so latency cannot reveal whether the username exists.
-		_ = auth.VerifyPassword(auth.DummyHash, req.Password)
+		_ = auth.VerifyPassword(auth.CurrentDummyHash(), req.Password)
 	} else {
 		ok = auth.VerifyPassword(admin.PasswordHash, req.Password)
 	}

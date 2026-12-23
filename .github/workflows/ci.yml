@@ -5,29 +5,86 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Fast path filter for PRs (~3s, no repo checkout). Pushes to main always run
+  # every suite unconditionally. If the API call fails for any reason, fail-open
+  # to running all suites so checks are never silently skipped.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      web: ${{ steps.filter.outputs.web }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+    steps:
+      - name: Detect changed areas
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[].filename'); then
+            echo "Warning: failed to fetch PR file list, running all checks"
+            echo "go=true" >> "$GITHUB_OUTPUT"
+            echo "web=true" >> "$GITHUB_OUTPUT"
+            echo "mobile=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed files:"
+          echo "$files"
+          go=false
+          web=false
+          mobile=false
+          if echo "$files" | grep -qE '^(cmd/|internal/|go\.mod$|go\.sum$|\.golangci|\.github/workflows/ci\.yml$)'; then
+            go=true
+          fi
+          if echo "$files" | grep -qE '^(web/|scripts/check-ui-tokens\.sh$|\.github/workflows/ci\.yml$)'; then
+            web=true
+          fi
+          if echo "$files" | grep -qE '^(mobile/|\.github/workflows/ci\.yml$)'; then
+            mobile=true
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
+
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25'
+          cache: true
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.5
           args: --timeout=5m
           # Disable action's built-in cache; setup-go above already caches
-          # the module graph, and the action's cache key sometimes mismatches
-          # under Go 1.25 leading to redundant downloads + context timeouts.
+          # the module graph and Go build cache, and the action's cache key
+          # sometimes mismatches under Go 1.25.
           skip-cache: true
-      - name: go vet
-        run: go vet ./...
       - name: go test -race
         run: go test -race ./...
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -37,7 +94,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'web/package-lock.json'
       - name: Install web deps
-        run: cd web && npm ci
+        run: cd web && npm ci --prefer-offline --no-audit --no-fund
       - name: UI token check
         run: ./scripts/check-ui-tokens.sh
       - name: Vitest
@@ -46,6 +103,8 @@ jobs:
         run: cd web && npm run build
 
   mobile:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -55,7 +114,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: 'mobile/package-lock.json'
       - name: Install mobile deps
-        run: cd mobile && npm ci
+        run: cd mobile && npm ci --prefer-offline --no-audit --no-fund
       - name: Typecheck
         run: cd mobile && npx tsc --noEmit
       - name: Lint

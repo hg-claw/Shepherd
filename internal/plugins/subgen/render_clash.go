@@ -629,14 +629,19 @@ func clashProxy(n Node) map[string]any {
 	case "snell":
 		ver := snellVersionFor(n, "clash")
 		if ver == 0 {
-			// mihomo rejects snell v6 outright; skip instead of
-			// emitting a proxy the client refuses to load.
 			return nil
 		}
 		p["type"] = "snell"
 		p["psk"] = n.Password
 		p["version"] = ver
-		if m, _ := n.Extra["obfs_mode"].(string); m == "http" {
+		if ver == 6 {
+			// Snell v6 is supported by Mihomo v1.19.34+ and FlClash (concord).
+			// v6 takes mode (default / unshaped / unsafe-raw) and rejects
+			// simple-obfs (http/tls), so never emit obfs-opts on v6.
+			if mode, _ := n.Extra["mode"].(string); mode != "" {
+				p["mode"] = mode
+			}
+		} else if m, _ := n.Extra["obfs_mode"].(string); m == "http" {
 			opts := map[string]any{"mode": "http"}
 			if h, _ := n.Extra["obfs_host"].(string); h != "" {
 				opts["host"] = h

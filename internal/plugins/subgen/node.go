@@ -265,8 +265,9 @@ func singboxInboundToNode(in singboxLite, srv serverLite) Node {
 		}
 	}
 	// snell carries its protocol version in the inbound protocol name;
-	// downstream renderers need it to pick the version each client
-	// accepts (Surge takes 5/6, mihomo caps at 4 and rejects 6).
+	// downstream renderers need it to pick the version each client accepts
+	// (v5 is dialed as 4 across clients; v6 is emitted for Surge and
+	// Clash/Mihomo/FlClash while Shadowrocket skips it).
 	if in.Protocol == "snell-v5" || in.Protocol == "snell-v6" {
 		if n.Extra == nil {
 			n.Extra = map[string]any{}

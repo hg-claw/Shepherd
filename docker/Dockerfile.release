@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+
+# Fast CI release Dockerfile: expects prebuilt `internal/web/dist` and
+# `internal/installer/bin/shepherd-agent-*` in the build context (supplied by
+# the `web` and `agents` jobs in `.github/workflows/release.yml`).
+# Local self-hosted builds should continue to use the root `Dockerfile`.
+
+FROM golang:1.25-alpine AS go-builder
+RUN apk add --no-cache build-base sqlite-dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go build -trimpath \
+      -ldflags "-s -w -X github.com/hg-claw/Shepherd/internal/config.BuildVersion=${VERSION}" \
+      -o /out/shepherd-server ./cmd/server
+
+FROM alpine:3.19 AS runtime
+RUN apk add --no-cache ca-certificates sqlite-libs su-exec && \
+    addgroup -S shep && adduser -S -G shep shep
+COPY --from=go-builder /out/shepherd-server /usr/local/bin/shepherd-server
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+EXPOSE 8080
+WORKDIR /data
+ENTRYPOINT ["/entrypoint.sh", "/usr/local/bin/shepherd-server"]

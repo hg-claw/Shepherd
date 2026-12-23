@@ -7,8 +7,12 @@ import (
 )
 
 func TestDummyHashIsValidAndRejects(t *testing.T) {
-	if _, err := bcrypt.Cost([]byte(DummyHash)); err != nil {
+	cost, err := bcrypt.Cost([]byte(DummyHash))
+	if err != nil {
 		t.Fatalf("DummyHash is not a valid bcrypt hash: %v", err)
+	}
+	if cost != DefaultBcryptCost {
+		t.Fatalf("DummyHash cost = %d, want %d", cost, DefaultBcryptCost)
 	}
 	if VerifyPassword(DummyHash, "anything") {
 		t.Fatal("DummyHash must not verify any input password")

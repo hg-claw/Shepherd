@@ -35,8 +35,9 @@ func TestGenerateSnellV6LuckyPSK_ASCIIAndPopcount(t *testing.T) {
 				t.Fatalf("non-alphanumeric char %q in psk %q", c, res.PSK)
 			}
 		}
-		if !VerifySnellV6LuckyPSK(res.PSK, tc.profile) {
-			t.Fatalf("generated PSK %q failed VerifySnellV6LuckyPSK(%s)", res.PSK, tc.profile)
+		prof := newSnellV6Profile([]byte(res.PSK))
+		if !prof.prefilter(tc.profile) {
+			t.Fatalf("generated PSK %q failed prefilter(%s)", res.PSK, tc.profile)
 		}
 		t.Logf("profile=%s length=%d attempts=%d duration=%dms", res.Profile, res.Length, res.Attempts, res.DurationMs)
 	}

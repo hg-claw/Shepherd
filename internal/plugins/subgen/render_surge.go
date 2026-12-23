@@ -160,8 +160,8 @@ func surgeSSHLine(name string, ssh *SSHForward) string {
 // making its wire protocol identical to v4. Surge with version=5 automatically
 // enables QUIC Proxy Mode for QUIC/HTTP3 traffic, which fails against sing-box;
 // therefore v5 is always dialed as v4 across all clients (including Surge).
-// Snell v6 is only emitted for Surge; other Surge-syntax clients and mihomo
-// skip it (returns 0).
+// Snell v6 is emitted for Surge and Clash (Mihomo v1.19.34+ / FlClash concord);
+// Shadowrocket skips it (returns 0).
 func snellVersionFor(n Node, target string) int {
 	v, _ := n.Extra["snell_version"].(int)
 	if v == 0 {
@@ -177,7 +177,7 @@ func snellVersionFor(n Node, target string) int {
 	case 5:
 		return 4
 	case 6:
-		if target == "surge" {
+		if target == "surge" || target == "clash" {
 			return 6
 		}
 		return 0

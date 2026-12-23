@@ -464,44 +464,83 @@ func TestClash_SnellV5DowngradesToV4(t *testing.T) {
 	}
 }
 
-func TestClash_SnellV6Skipped(t *testing.T) {
+func TestClash_SnellV6Rendered(t *testing.T) {
 	n := Node{
-		Name: "hk1", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
-		Password: "psk-abc",
-		Extra:    map[string]any{"snell_version": 6},
+		Name: "hk-v6", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
+		Password: "psk-long-enough-for-v6",
+		Extra:    map[string]any{"snell_version": 6, "mode": "unshaped", "obfs_mode": "http", "obfs_host": "bing.com"},
 	}
-	// mihomo hard-errors on version 6 ("snell version error: 6"), so the
-	// node must be omitted rather than downgraded.
-	if p := clashProxy(n); p != nil {
-		t.Errorf("clashProxy must return nil for snell v6, got %#v", p)
+	p := clashProxy(n)
+	if p == nil {
+		t.Fatal("clashProxy returned nil for snell v6")
+	}
+	if p["type"] != "snell" || p["version"] != 6 || p["psk"] != "psk-long-enough-for-v6" || p["udp"] != true {
+		t.Errorf("unexpected snell v6 proxy fields: %#v", p)
+	}
+	if p["mode"] != "unshaped" {
+		t.Errorf("mode = %v, want unshaped", p["mode"])
+	}
+	if _, hasObfs := p["obfs-opts"]; hasObfs {
+		t.Errorf("snell v6 must not emit obfs-opts (rejected by Mihomo/FlClash): %#v", p["obfs-opts"])
+	}
+
+	// Default mode is also emitted when explicitly configured, and omitted when unset.
+	pDef := clashProxy(Node{
+		Name: "hk-v6-def", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
+		Password: "psk-long-enough-for-v6",
+		Extra:    map[string]any{"snell_version": 6, "mode": "default"},
+	})
+	if pDef["mode"] != "default" {
+		t.Errorf("explicit default mode = %v, want default", pDef["mode"])
+	}
+	pEmpty := clashProxy(Node{
+		Name: "hk-v6-empty", Protocol: "snell", Server: "1.2.3.4", Port: 8443,
+		Password: "psk-long-enough-for-v6",
+		Extra:    map[string]any{"snell_version": 6},
+	})
+	if _, hasMode := pEmpty["mode"]; hasMode {
+		t.Errorf("empty mode should be omitted, got %v", pEmpty["mode"])
+	}
+
+	// Full Clash YAML render includes the Snell v6 node and passes validation.
+	im := Intermediate{
+		Nodes:  []Node{n},
+		Groups: []Group{{Name: "PROXY", Type: "select", Members: []string{"{{NODES}}"}}},
+		Rules:  []Rule{{Final: true, Target: "PROXY"}},
+	}
+	out := (&ClashRenderer{}).Render(im, "", DefaultRulesetBase)
+	if err := validateRenderedConfig(out, "clash"); err != nil {
+		t.Fatalf("rendered snell v6 Clash config failed validation: %v\n%s", err, out)
+	}
+	for _, want := range []string{"name: hk-v6", "type: snell", "version: 6", "mode: unshaped", "udp: true"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered Clash YAML missing %q:\n%s", want, out)
+		}
 	}
 }
 
 // TestClash_SkippedSnellNodeLeavesNoTrace guards the Render loop itself: a
-// node whose clashProxy comes back nil must vanish completely — absent from
-// the proxies list AND absent from every proxy-group's member list (both the
-// {{NODES}}-expanded custom group and the fixed template's own groups, which
-// also expand through {{NODES}}). The strongest check for "no trace" is that
-// including the doomed node changes nothing at all versus never having sent
-// it.
+// node whose clashProxy comes back nil (e.g. an invalid/0 snell version) must
+// vanish completely — absent from the proxies list AND absent from every
+// proxy-group's member list.
 func TestClash_SkippedSnellNodeLeavesNoTrace(t *testing.T) {
-	withV6 := Intermediate{
+	withSkipped := Intermediate{
 		Nodes: []Node{
 			{Name: "hk-v5", Protocol: "snell", Server: "5.6.7.8", Port: 8443, Password: "psk-def", Extra: map[string]any{"snell_version": 5}},
-			{Name: "hk-v6", Protocol: "snell", Server: "1.2.3.4", Port: 8443, Password: "psk-abc", Extra: map[string]any{"snell_version": 6}},
+			{Name: "hk-bad", Protocol: "snell", Server: "1.2.3.4", Port: 8443, Password: "psk-abc", Extra: map[string]any{"snell_version": 0}},
 		},
 		Groups: []Group{{Name: "PROXY", Type: "select", Members: []string{"{{NODES}}"}}},
 		Rules:  []Rule{{Final: true, Target: "PROXY"}},
 	}
-	withoutV6 := withV6
-	withoutV6.Nodes = []Node{withV6.Nodes[0]}
+	withoutSkipped := withSkipped
+	withoutSkipped.Nodes = []Node{withSkipped.Nodes[0]}
 
-	outWith := (&ClashRenderer{}).Render(withV6, "", DefaultRulesetBase)
-	outWithout := (&ClashRenderer{}).Render(withoutV6, "", DefaultRulesetBase)
+	outWith := (&ClashRenderer{}).Render(withSkipped, "", DefaultRulesetBase)
+	outWithout := (&ClashRenderer{}).Render(withoutSkipped, "", DefaultRulesetBase)
 	if outWith != outWithout {
-		t.Fatalf("a fully-skipped snell v6 node must leave rendering byte-identical to it never existing.\nwith v6:\n%s\n\nwithout v6:\n%s", outWith, outWithout)
+		t.Fatalf("a fully-skipped snell node must leave rendering byte-identical to it never existing.\nwith:\n%s\n\nwithout:\n%s", outWith, outWithout)
 	}
-	if strings.Contains(outWith, "hk-v6") {
+	if strings.Contains(outWith, "hk-bad") {
 		t.Fatalf("skipped node name leaked into output:\n%s", outWith)
 	}
 	var doc map[string]any

@@ -654,7 +654,14 @@
     "snell": {
       "psk": "PSK",
       "obfs_mode": "Obfuscation",
-      "mode": "Traffic mode"
+      "mode": "Traffic mode",
+      "lucky_profile_aria": "Lucky PSK profile",
+      "lucky_length_aria": "Lucky PSK length",
+      "lucky_button": "Lucky PSK",
+      "lucky_generating": "Screening…",
+      "lucky_result": "Lucky PSK ({{profile}} · {{length}}B · {{attempts}} candidates · {{ms}}ms)",
+      "lucky_hint": "Screens a Snell v6 default-mode PSK (Akira algorithm) for safer first-flight wire characteristics.",
+      "lucky_non_default_hint": "Lucky PSK screening is designed for Snell v6 default traffic mode."
     },
     "bulk_relay_dialog": {
       "title": "Add relays → {{tag}} @ {{server}}",

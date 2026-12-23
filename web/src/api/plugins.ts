@@ -527,6 +527,19 @@ export const generateSingboxWGKeypair = (): Promise<{
   preshared_key: string
 }> => api.post(`${SINGBOX}/wg/keygen`, {})
 
+export interface SnellV6LuckyPSKResult {
+  psk: string
+  profile: 'ascii' | 'popcount'
+  length: 32 | 48
+  attempts: number
+  duration_ms: number
+}
+
+export const generateSnellV6LuckyPSK = (
+  body: { profile?: 'ascii' | 'popcount'; length?: 32 | 48 } = {},
+): Promise<SnellV6LuckyPSKResult> =>
+  api.post<SnellV6LuckyPSKResult>(`${SINGBOX}/snell-v6/lucky-psk`, body)
+
 export const listAllSingboxWGPeers = (): Promise<SingboxWGPeer[]> =>
   api.get<SingboxWGPeer[]>(`${SINGBOX}/wg-peers`)
 

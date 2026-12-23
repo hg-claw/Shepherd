@@ -673,7 +673,14 @@
     "snell": {
       "psk": "PSK",
       "obfs_mode": "混淆",
-      "mode": "流量模式"
+      "mode": "流量模式",
+      "lucky_profile_aria": "Lucky PSK 筛选策略",
+      "lucky_length_aria": "Lucky PSK 长度",
+      "lucky_button": "生成 Lucky PSK",
+      "lucky_generating": "筛选中…",
+      "lucky_result": "Lucky PSK（{{profile}} · {{length}} 位 · 尝试 {{attempts}} 次 · {{ms}}ms）",
+      "lucky_hint": "按 Akira 算法为 Snell v6 default 模式筛选更优首包特征的 PSK。",
+      "lucky_non_default_hint": "Lucky PSK 筛选仅对 Snell v6 的 default 流量模式生效。"
     },
     "bulk_relay_dialog": {
       "title": "添加中继 → {{tag}} @ {{server}}",

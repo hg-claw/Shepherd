@@ -10,8 +10,8 @@ import {
 import { useUI } from '@/store/ui'
 import {
   listSingboxCerts, listSingboxInbounds, createSingboxInbound, patchSingboxInbound,
-  generateX25519, generateShortID, generateSingboxWGKeypair, listPluginHosts,
-  type SingboxInbound, type SingboxProtocol,
+  generateX25519, generateShortID, generateSingboxWGKeypair, generateSnellV6LuckyPSK, listPluginHosts,
+  type SingboxInbound, type SingboxProtocol, type SnellV6LuckyPSKResult,
 } from '@/api/plugins'
 import { randomUUID, randomPort, randomPassword, randomSSKey } from '../xray/templates'
 import { singboxMinorAtLeast } from './version'
@@ -177,6 +177,10 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
   const [snellMode, setSnellMode] = useState<string>(
     typeof initialExtra.mode === 'string' ? initialExtra.mode : SNELL_MODES[0],
   )
+  const [luckyProfile, setLuckyProfile] = useState<'ascii' | 'popcount'>('ascii')
+  const [luckyLength, setLuckyLength] = useState<32 | 48>(48)
+  const [luckyBusy, setLuckyBusy] = useState<boolean>(false)
+  const [luckyMeta, setLuckyMeta] = useState<SnellV6LuckyPSKResult | null>(null)
 
   // WireGuard endpoint (server_private_key / server_public_key / address / mtu)
   const [wgAddress, setWGAddress] = useState<string>(
@@ -400,6 +404,20 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
       setWGServerPub(kp.public_key)
     } catch (e) {
       toast('error', String((e as Error)?.message ?? e))
+    }
+  }
+
+  async function genLuckyPSK() {
+    if (luckyBusy) return
+    setLuckyBusy(true)
+    try {
+      const res = await generateSnellV6LuckyPSK({ profile: luckyProfile, length: luckyLength })
+      setPassword(res.psk)
+      setLuckyMeta(res)
+    } catch (e) {
+      toast('error', String((e as Error)?.message ?? e))
+    } finally {
+      setLuckyBusy(false)
     }
   }
 
@@ -702,10 +720,61 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
                 </Label>
                 <div className="flex gap-2">
                   <Input id="ib-pw" className={inputCls + ' flex-1'}
-                    value={password} onChange={(e) => setPassword(e.target.value)} />
+                    value={password} onChange={(e) => { setPassword(e.target.value); setLuckyMeta(null) }} />
                   <Button type="button" variant="outline" size="sm"
-                    onClick={() => setPassword(randomPassword())}>{t('singbox.inbound_dialog.new_button', 'new')}</Button>
+                    onClick={() => { setPassword(randomPassword()); setLuckyMeta(null) }}>{t('singbox.inbound_dialog.new_button', 'new')}</Button>
                 </div>
+                {protocol === 'snell-v6' && (
+                  <div className="mt-1.5 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={t('singbox.snell.lucky_profile_aria', 'Lucky PSK profile')}
+                        className="h-7 px-2 rounded-md border bg-background text-xs font-mono"
+                        value={luckyProfile}
+                        onChange={(e) => setLuckyProfile(e.target.value as 'ascii' | 'popcount')}
+                      >
+                        <option value="ascii">ASCII</option>
+                        <option value="popcount">Popcount</option>
+                      </select>
+                      <select
+                        aria-label={t('singbox.snell.lucky_length_aria', 'Lucky PSK length')}
+                        className="h-7 px-2 rounded-md border bg-background text-xs font-mono"
+                        value={luckyLength}
+                        onChange={(e) => setLuckyLength(Number(e.target.value) as 32 | 48)}
+                      >
+                        <option value={48}>48 B</option>
+                        <option value={32}>32 B</option>
+                      </select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={luckyBusy}
+                        onClick={genLuckyPSK}
+                      >
+                        {luckyBusy
+                          ? t('singbox.snell.lucky_generating', 'Screening…')
+                          : t('singbox.snell.lucky_button', 'Lucky PSK')}
+                      </Button>
+                    </div>
+                    {luckyMeta ? (
+                      <p className="text-2xs text-ok font-mono">
+                        {t('singbox.snell.lucky_result', 'Lucky PSK ({{profile}} · {{length}}B · {{attempts}} candidates · {{ms}}ms)', {
+                          profile: luckyMeta.profile,
+                          length: luckyMeta.length,
+                          attempts: luckyMeta.attempts,
+                          ms: luckyMeta.duration_ms,
+                        })}
+                      </p>
+                    ) : (
+                      <p className="text-2xs text-muted-foreground">
+                        {snellMode === 'default'
+                          ? t('singbox.snell.lucky_hint', 'Screens a Snell v6 default-mode PSK (Akira algorithm) for safer first-flight wire characteristics.')
+                          : t('singbox.snell.lucky_non_default_hint', 'Lucky PSK screening is designed for Snell v6 default traffic mode.')}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

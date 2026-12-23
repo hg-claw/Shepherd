@@ -83,8 +83,16 @@ vi.mock('@/api/plugins', () => ({
   ]),
   createSingboxInbound: vi.fn().mockResolvedValue({ id: 99, tag: 'landing-new' }),
   patchSingboxInbound:  vi.fn().mockResolvedValue({ id: 1 }),
-  generateX25519:       vi.fn().mockResolvedValue({ private_key: 'priv123', public_key: 'pub456' }),
-  generateShortID:      vi.fn().mockResolvedValue({ short_id: 'aabb1122' }),
+  generateX25519:           vi.fn().mockResolvedValue({ private_key: 'priv123', public_key: 'pub456' }),
+  generateShortID:          vi.fn().mockResolvedValue({ short_id: 'aabb1122' }),
+  generateSingboxWGKeypair: vi.fn().mockResolvedValue({ private_key: 'wgpriv', public_key: 'wgpub', preshared_key: 'wgpsk' }),
+  generateSnellV6LuckyPSK:  vi.fn().mockResolvedValue({
+    psk: 'nwO8hxaENVegWib07ItkQAyVrEYV9W5tcZUG3CBUJ2omcFhm',
+    profile: 'ascii',
+    length: 48,
+    attempts: 1234,
+    duration_ms: 8,
+  }),
   // Default host fixture: server_id 1 is on sing-box 1.13.14 — below the
   // snell 1.14 gate. Tests that need a different version override this
   // per-render with vi.spyOn(...).mockResolvedValueOnce(...).
@@ -289,8 +297,28 @@ describe('singbox/InboundDialog', () => {
     const select = screen.getByRole('combobox', { name: /protocol/i })
     fireEvent.change(select, { target: { value: 'snell-v6' } })
 
-    await waitFor(() => expect(screen.getByLabelText(/mode/i)).toBeTruthy())
+    await waitFor(() => expect(screen.getByLabelText(/traffic mode/i)).toBeTruthy())
     expect(screen.queryByLabelText(/obfuscation/i)).toBeNull()
+    expect(screen.getByRole('button', { name: /lucky psk/i })).toBeTruthy()
+  })
+
+  it('generates a Snell v6 Lucky PSK via the backend endpoint', async () => {
+    const spy = vi.spyOn(pluginsAPI, 'generateSnellV6LuckyPSK')
+    render(
+      <InboundDialog serverID={1} open onClose={() => {}} onSaved={() => {}} />,
+      { wrapper },
+    )
+    fireEvent.change(screen.getByRole('combobox', { name: /protocol/i }), { target: { value: 'snell-v6' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: /lucky psk/i })).toBeTruthy())
+
+    fireEvent.change(screen.getByLabelText(/lucky psk profile/i), { target: { value: 'popcount' } })
+    fireEvent.change(screen.getByLabelText(/lucky psk length/i), { target: { value: '32' } })
+    fireEvent.click(screen.getByRole('button', { name: /lucky psk/i }))
+
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith({ profile: 'popcount', length: 32 })
+      expect((screen.getByLabelText(/^psk$/i) as HTMLInputElement).value).toBe('nwO8hxaENVegWib07ItkQAyVrEYV9W5tcZUG3CBUJ2omcFhm')
+    })
   })
 
   it('submits extra: JSON.stringify({ obfs_mode }) for snell-v5', async () => {

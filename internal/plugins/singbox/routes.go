@@ -12,7 +12,8 @@ func registerRoutes(mux plugins.Mux, deps plugins.Deps) {
 	mux.HandleFunc("DELETE /inbounds/{id}", deleteInboundHandler(deps))
 
 	// WireGuard endpoint peers & keygen.
-	mux.HandleFunc("POST /wg/keygen",                      postWGKeygenHandler())
+	mux.HandleFunc("POST /wg/keygen",                       postWGKeygenHandler())
+	mux.HandleFunc("POST /snell-v6/lucky-psk",              postSnellV6LuckyPSKHandler())
 	mux.HandleFunc("GET /wg-peers",                        getAllWGPeersHandler(deps))
 	mux.HandleFunc("GET /inbounds/{id}/peers",             getInboundWGPeersHandler(deps))
 	mux.HandleFunc("POST /inbounds/{id}/peers",            postInboundWGPeerHandler(deps))

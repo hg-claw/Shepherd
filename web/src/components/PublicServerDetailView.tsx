@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -11,11 +11,18 @@ import {
   ExternalLink,
   Clock,
   Network,
+  X,
 } from 'lucide-react'
 import { Pill, type PillKind } from '@/components/Pill'
 import { OnlineDot } from '@/components/OnlineDot'
 import { CountryFlag } from '@/components/CountryFlag'
 import { TimeSeriesChart } from '@/components/TimeSeriesChart'
+import {
+  NetqualityChart,
+  buildHistoryHeartbeat,
+  formatLossPct,
+  lossTone,
+} from '@/components/NetqualityChart'
 import { LiveNetCell } from '@/components/LiveNetCell'
 import { Seg } from '@/components/Seg'
 import {
@@ -23,6 +30,7 @@ import {
   usePublicNetquality,
   type PublicCard,
   type NetqualityISPSummary,
+  type NetqualityHistoryPoint,
 } from '@/api/public'
 import { useLiveNet } from '@/api/wallLive'
 import type { Range } from '@/api/servers'
@@ -56,14 +64,17 @@ const ISP_META: Record<
   overseas: { fallback: 'Overseas', color: 'hsl(var(--chart-4))', textClass: 'text-metric-mem' },
 }
 
-function buildISPHeartbeat(rtt: number, loss: number, seed: number): Array<'ok' | 'warn' | 'err'> {
-  const out: Array<'ok' | 'warn' | 'err'> = []
-  for (let i = 0; i < 24; i++) {
-    if (loss >= 15 && (i + seed) % 5 === 0) out.push('err')
-    else if ((loss >= 1.5 || rtt > 160) && (i + seed) % 6 === 0) out.push('warn')
-    else out.push('ok')
+function formatBucketRange(startMs: number, endMs: number, range: Range): string {
+  const s = new Date(startMs)
+  const e = new Date(endMs)
+  if (range === '7d') {
+    const fmt = (d: Date) =>
+      `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:00`
+    return `${fmt(s)}–${fmt(e)}`
   }
-  return out
+  const fmt = (d: Date) =>
+    d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return `${fmt(s)}–${fmt(e)}`
 }
 
 export function PublicServerDetailView({
@@ -97,6 +108,24 @@ export function PublicServerDetailView({
   const tele = usePublicTelemetry(card.id, range)
   const netq = usePublicNetquality(card.id, range)
   const live = useLiveNet(card.id)
+  const [focusedISP, setFocusedISP] = useState<NetqualityISPSummary['isp'] | null>(null)
+
+  useEffect(() => {
+    setFocusedISP(null)
+  }, [card.id])
+
+  const netqByISP = useMemo(() => {
+    const map = new Map<NetqualityISPSummary['isp'], NetqualityHistoryPoint[]>()
+    for (const row of netq.data ?? []) {
+      map.set(row.isp, row.points)
+    }
+    return map
+  }, [netq.data])
+
+  const activeFocusedISP =
+    focusedISP != null && (netqByISP.has(focusedISP) || (card.netquality ?? []).some((n) => n.isp === focusedISP))
+      ? focusedISP
+      : null
 
   const points = tele.data ?? []
   const cpuSeries = points.map((p) => ({ ts: p.ts, v: p.cpu_pct ?? 0 }))
@@ -307,7 +336,7 @@ export function PublicServerDetailView({
         </div>
       )}
 
-      {/* NetQuality ISP Latency & Packet Loss Section */}
+      {/* NetQuality ISP Latency & Packet Loss Section (Option B: pulse overlay + click-to-focus dual-axis) */}
       {(hasNetqSummary || hasNetqHistory) && (
         <div className="shep-card rounded-lg p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -315,72 +344,159 @@ export function PublicServerDetailView({
               <Activity className="h-4 w-4 text-primary" />
               {t('public_detail.netquality', 'Network quality')} · {rangeStr}
             </span>
-            <div className="flex flex-wrap items-center gap-3 font-mono text-2xs">
-              {(netq.data ?? []).map((row) => {
-                const m = ISP_META[row.isp] ?? { fallback: row.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
-                const ispName = t(`netquality.isp.${row.isp}`, m.fallback)
-                return (
-                  <span key={row.isp} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: m.color }} />
-                    {ispName}
+            <div className="flex flex-wrap items-center gap-2.5 font-mono text-2xs">
+              {activeFocusedISP != null ? (
+                <>
+                  <span className="hidden sm:inline-flex items-center gap-2 text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="h-0.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: ISP_META[activeFocusedISP]?.color ?? 'hsl(var(--primary))' }}
+                      />
+                      {t('public_detail.nq_left_axis', 'RTT (ms)')}
+                    </span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1 text-err">
+                      <span className="h-2 w-1.5 rounded-[1px] bg-err/80" />
+                      {t('public_detail.nq_right_axis', 'Loss (%)')}
+                    </span>
                   </span>
-                )
-              })}
+                  <button
+                    type="button"
+                    onClick={() => setFocusedISP(null)}
+                    className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-accent/80 px-2 py-0.5 text-accent-foreground hover:bg-accent transition-colors"
+                  >
+                    <span>
+                      {t('public_detail.nq_only_isp', 'Focus: {{isp}}', {
+                        isp: t(
+                          `netquality.isp.${activeFocusedISP}`,
+                          ISP_META[activeFocusedISP]?.fallback ?? activeFocusedISP,
+                        ),
+                      })}
+                    </span>
+                    <X className="h-3 w-3" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  {(netq.data ?? []).map((row) => {
+                    const m = ISP_META[row.isp] ?? { fallback: row.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
+                    const ispName = t(`netquality.isp.${row.isp}`, m.fallback)
+                    return (
+                      <button
+                        key={row.isp}
+                        type="button"
+                        onClick={() => setFocusedISP(row.isp)}
+                        className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: m.color }} />
+                        {ispName}
+                      </button>
+                    )
+                  })}
+                  {hasNetqHistory && (
+                    <span className="hidden md:inline text-fg-dim">
+                      · {t('public_detail.nq_focus_hint', 'Click an ISP card for dual-axis loss view')}
+                    </span>
+                  )}
+                </>
+              )}
             </div>
           </div>
 
           {hasNetqSummary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {card.netquality!.map((nq, idx) => {
+              {card.netquality!.map((nq) => {
                 const m = ISP_META[nq.isp] ?? { fallback: nq.isp, color: 'hsl(var(--primary))', textClass: 'text-foreground' }
                 const ispName = t(`netquality.isp.${nq.isp}`, m.fallback)
-                const hb = buildISPHeartbeat(nq.rtt_avg_ms, nq.loss_pct, card.id + idx * 3)
+                const lTone = lossTone(nq.loss_pct)
+                const isSelected = activeFocusedISP === nq.isp
+                const isDimmed = activeFocusedISP != null && !isSelected
+                const histPoints = netqByISP.get(nq.isp) ?? []
+                const hb = buildHistoryHeartbeat(histPoints, range)
+                const isTimeout = nq.rtt_avg_ms <= 0 && nq.loss_pct >= 99.9
                 return (
-                  <div key={nq.isp} className="rounded-lg bg-sunken border border-border/70 px-3 py-2.5">
-                    <div className="flex items-center justify-between text-2xs">
-                      <span className="text-muted-foreground font-medium">{ispName}</span>
+                  <button
+                    key={nq.isp}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setFocusedISP((cur) => (cur === nq.isp ? null : nq.isp))}
+                    className={cn(
+                      'text-left rounded-lg bg-sunken border px-3 py-2.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected
+                        ? 'border-primary bg-accent/20 ring-1 ring-primary/30'
+                        : 'border-border/70 hover:border-strong',
+                      isDimmed && 'opacity-45 hover:opacity-80',
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1.5 text-2xs">
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground font-medium truncate">
+                        <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: m.color }} />
+                        {ispName}
+                      </span>
                       <span
                         className={cn(
-                          'font-mono',
-                          nq.loss_pct >= 5 ? 'text-err' : nq.loss_pct > 0.5 ? 'text-warn' : 'text-ok',
+                          'font-mono font-medium rounded-full px-1.5 py-0.5 leading-none shrink-0',
+                          lTone === 'err' && 'bg-err-soft text-err',
+                          lTone === 'warn' && 'bg-warn-soft text-warn',
+                          lTone === 'ok' && 'bg-ok-soft text-ok',
+                          lTone === 'neutral' && 'bg-background text-muted-foreground',
                         )}
                       >
-                        {nq.loss_pct.toFixed(1)}%
+                        {t('wall.loss', 'Loss')} {formatLossPct(nq.loss_pct)}
                       </span>
                     </div>
-                    <div className={cn('font-mono font-semibold text-lg tabular-nums mt-0.5', m.textClass)}>
-                      {nq.rtt_avg_ms > 0 ? `${Math.round(nq.rtt_avg_ms)} ms` : '—'}
+                    <div
+                      className={cn(
+                        'font-mono font-semibold text-lg tabular-nums mt-1 leading-tight',
+                        isTimeout ? 'text-err' : m.textClass,
+                      )}
+                    >
+                      {nq.rtt_avg_ms > 0
+                        ? `${Math.round(nq.rtt_avg_ms)} ms`
+                        : isTimeout
+                          ? t('public_detail.nq_timeout', 'Timeout')
+                          : '—'}
                     </div>
-                    <div className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px] h-1.5 mt-2" aria-hidden>
+                    <div className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-[2px] h-1.5 mt-2">
                       {hb.map((seg, i) => (
                         <span
                           key={i}
+                          title={
+                            seg.avgLoss != null
+                              ? `${formatBucketRange(seg.startMs, seg.endMs, range)} · ${t('wall.loss', 'Loss')} ${formatLossPct(seg.avgLoss)}`
+                              : `${formatBucketRange(seg.startMs, seg.endMs, range)} · ${t('public_detail.nq_no_sample', 'No data')}`
+                          }
                           className={cn(
                             'rounded-[1px]',
-                            seg === 'ok' && 'bg-ok',
-                            seg === 'warn' && 'bg-warn',
-                            seg === 'err' && 'bg-err',
+                            seg.status === 'ok' && 'bg-ok',
+                            seg.status === 'warn' && 'bg-warn',
+                            seg.status === 'err' && 'bg-err',
+                            seg.status === 'empty' && 'bg-border/70',
                           )}
                         />
                       ))}
                     </div>
-                  </div>
+                  </button>
                 )
               })}
             </div>
           )}
 
           {hasNetqHistory && (
-            <TimeSeriesChart
-              height={155}
+            <NetqualityChart
+              height={172}
+              focusedISP={activeFocusedISP}
               series={netq.data!.map((row) => ({
+                isp: row.isp,
                 name: t(`netquality.isp.${row.isp}`, ISP_META[row.isp]?.fallback ?? row.isp),
-                color: ISP_META[row.isp]?.color,
-                values: row.points.map((p) => ({ ts: p.ts, v: p.rtt_avg_ms ?? null })),
+                color: ISP_META[row.isp]?.color ?? 'hsl(var(--primary))',
+                points: row.points,
               }))}
-              yFormat={(v) => `${v.toFixed(0)}ms`}
-              tooltipFormat={(v) => `${v.toFixed(1)} ms`}
-              fillArea={false}
+              latencyLabel={t('wall.latency', 'Latency')}
+              lossLabel={t('wall.loss', 'Loss')}
+              timeoutLabel={t('public_detail.nq_timeout', 'Timeout')}
+              pulseHintLabel={t('public_detail.nq_pulse_hint', 'Loss bars')}
             />
           )}
         </div>

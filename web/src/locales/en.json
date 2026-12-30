@@ -39,6 +39,7 @@
       "tx": "Upload ↓",
       "traffic": "Traffic ↓",
       "latency": "Latency ↑",
+      "loss": "Loss ↓",
       "load": "Load ↓",
       "collapse": "Hide",
       "expand": "Sort"
@@ -56,12 +57,20 @@
       "disk": "Disk",
       "network": "Network ↓↑",
       "traffic": "Traffic ↓↑",
+      "quality": "Latency / Loss",
       "load": "Load"
     }
   },
   "public_detail": {
     "window": "Telemetry window",
     "netquality": "Network quality",
+    "nq_focus_hint": "Click an ISP card for dual-axis loss view",
+    "nq_only_isp": "Focus: {{isp}}",
+    "nq_left_axis": "RTT (ms)",
+    "nq_right_axis": "Loss (%)",
+    "nq_timeout": "Timeout",
+    "nq_no_sample": "No data",
+    "nq_pulse_hint": "Loss spikes",
     "interfaces": "Network interfaces",
     "redaction": "Identifying details (hostname, IP, datacenter) are intentionally redacted on the public status page.",
     "not_found": "Server not found",

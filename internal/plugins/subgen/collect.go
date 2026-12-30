@@ -202,6 +202,9 @@ func collectSingbox(ctx context.Context, db *sqlx.DB, id, peerID int64, includeP
 		return nil, fmt.Sprintf("singbox %s on %s: no ssh_host, skipped", r.Tag, r.SrvName), nil
 	}
 	isForward := r.Role == "relay" && r.RelayMode == "forward"
+	if r.Protocol == "direct" {
+		return nil, fmt.Sprintf("singbox %s on %s: direct port forward is not a proxy node, skipped", r.Tag, r.SrvName), nil
+	}
 	effectiveProto := r.Protocol
 	wgOwnerInboundID := id
 	wgExtraRaw := r.ExtraJSON

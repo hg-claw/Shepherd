@@ -70,7 +70,36 @@ func RenderServerConfig(inbounds []InboundView, certs []CertView) ([]byte, error
 		if in.Role == "relay" {
 			if in.CustomUpstreamURL != "" {
 				if in.RelayMode == "forward" {
-					return nil, fmt.Errorf("relay %s: custom landing only supports proxy mode", in.Tag)
+					if in.Protocol != "direct" {
+						return nil, fmt.Errorf("relay %s: custom landing only supports proxy mode", in.Tag)
+					}
+					allowIPs, err := parseDirectForwardAllowIPs(in.ExtraJSON)
+					if err != nil {
+						return nil, fmt.Errorf("relay %s: %w", in.Tag, err)
+					}
+					if len(allowIPs) > 0 {
+						cidrs := make([]any, len(allowIPs))
+						for i, c := range allowIPs {
+							cidrs[i] = c
+						}
+						routeRules = append(routeRules,
+							map[string]any{
+								"inbound":        []any{in.Tag},
+								"source_ip_cidr": cidrs,
+								"outbound":       "direct",
+							},
+							map[string]any{
+								"inbound":  []any{in.Tag},
+								"outbound": "block",
+							},
+						)
+					} else {
+						routeRules = append(routeRules, map[string]any{
+							"inbound":  []any{in.Tag},
+							"outbound": "direct",
+						})
+					}
+					continue
 				}
 				ob, err := renderCustomRelayOutbound(in)
 				if err != nil {
@@ -252,6 +281,26 @@ func renderInbound(in InboundView, certsByID map[int64]CertView) (map[string]any
 		"listen_port": in.Port,
 	}
 	if in.Role == "relay" && in.RelayMode == "forward" {
+		if in.CustomUpstreamURL != "" {
+			if in.Protocol != "direct" {
+				return nil, fmt.Errorf("forward relay %s: custom landing only supports proxy mode", in.Tag)
+			}
+			host, port, _, err := parseDirectForwardTarget(in.CustomUpstreamURL)
+			if err != nil {
+				return nil, fmt.Errorf("forward relay %s: %w", in.Tag, err)
+			}
+			netMode, err := parseDirectForwardNetwork(in.ExtraJSON)
+			if err != nil {
+				return nil, fmt.Errorf("forward relay %s: %w", in.Tag, err)
+			}
+			base["type"] = "direct"
+			base["override_address"] = host
+			base["override_port"] = port
+			if netMode != "" {
+				base["network"] = netMode
+			}
+			return base, nil
+		}
 		if !in.UpstreamAddress.Valid || !in.UpstreamPort.Valid {
 			return nil, fmt.Errorf("forward relay %s: upstream address/port missing", in.Tag)
 		}

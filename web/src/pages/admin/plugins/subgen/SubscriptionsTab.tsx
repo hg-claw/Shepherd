@@ -435,7 +435,7 @@ function NodePickerDialog({
                       </label>
                     )
                   })}
-                  {sib.map((ib) => {
+                  {sib.filter((ib) => ib.protocol !== 'direct').map((ib) => {
                     const isForwardWG = ib.role === 'relay' && ib.relay_mode === 'forward' && ib.upstream_protocol === 'wireguard'
                     const isWG = ib.protocol === 'wireguard' || isForwardWG
                     if (isWG) {

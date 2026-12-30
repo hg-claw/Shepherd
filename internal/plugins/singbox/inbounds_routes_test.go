@@ -146,6 +146,73 @@ func TestRoute_RejectCustomRelayForward(t *testing.T) {
 	}
 }
 
+func TestRoute_DirectPortForwardCreateAndPatch(t *testing.T) {
+	deps := newRouteDeps(t)
+	// Create an HTTP direct port forward (scheme normalized to host:port).
+	rr := postJSON(t, postInboundHandler(deps), map[string]any{
+		"server_id":           1,
+		"port":                18080,
+		"role":                "relay",
+		"protocol":            "direct",
+		"relay_mode":          "forward",
+		"custom_upstream_url": "http://origin.example.com",
+		"extra":               `{"network":"tcp","allow_source_ips":["1.2.3.4","10.0.0.5/24"]}`,
+		"alias":               "Origin HTTP",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("want 201, got %d: %s", rr.Code, rr.Body)
+	}
+	var created map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created["protocol"] != "direct" || created["relay_mode"] != "forward" || created["custom_upstream_url"] != "origin.example.com:80" {
+		t.Fatalf("unexpected direct forward response: %#v", created)
+	}
+	if created["upstream_inbound_id"] != nil {
+		t.Fatalf("expected nil upstream_inbound_id, got %#v", created["upstream_inbound_id"])
+	}
+	if created["extra_json"] != `{"allow_source_ips":["1.2.3.4/32","10.0.0.0/24"],"network":"tcp"}` {
+		t.Fatalf("expected normalized extra_json, got %#v", created["extra_json"])
+	}
+
+	// Patch target address, network, and clear whitelist.
+	id := int64(created["id"].(float64))
+	req := httptest.NewRequest("PATCH", fmt.Sprintf("/inbounds/%d", id), strings.NewReader(`{"custom_upstream_url":"10.0.0.8:8080","extra":"{\"network\":\"udp\",\"allow_source_ips\":[]}"}`))
+	req.SetPathValue("id", fmt.Sprintf("%d", id))
+	pw := httptest.NewRecorder()
+	patchInboundHandler(deps)(pw, req)
+	if pw.Code != http.StatusOK {
+		t.Fatalf("patch want 200, got %d: %s", pw.Code, pw.Body)
+	}
+	var patched map[string]any
+	if err := json.Unmarshal(pw.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if patched["custom_upstream_url"] != "10.0.0.8:8080" || patched["extra_json"] != `{"network":"udp"}` {
+		t.Fatalf("unexpected patched direct forward: %#v", patched)
+	}
+
+	// Reject protocol=direct on landing or proxy relay or invalid network/whitelist.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"landing", map[string]any{"server_id": 1, "port": 18081, "role": "landing", "protocol": "direct"}},
+		{"proxy-relay", map[string]any{"server_id": 1, "port": 18082, "role": "relay", "protocol": "direct", "relay_mode": "proxy", "custom_upstream_url": "1.2.3.4:80"}},
+		{"bad-network", map[string]any{"server_id": 1, "port": 18083, "role": "relay", "protocol": "direct", "relay_mode": "forward", "custom_upstream_url": "1.2.3.4:80", "extra": `{"network":"icmp"}`}},
+		{"bad-whitelist", map[string]any{"server_id": 1, "port": 18085, "role": "relay", "protocol": "direct", "relay_mode": "forward", "custom_upstream_url": "1.2.3.4:80", "extra": `{"allow_source_ips":["bad-ip"]}`}},
+		{"missing-port", map[string]any{"server_id": 1, "port": 18084, "role": "relay", "protocol": "direct", "relay_mode": "forward", "custom_upstream_url": "example.com"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := postJSON(t, postInboundHandler(deps), tc.body)
+			if r.Code != http.StatusConflict {
+				t.Fatalf("%s: want 409, got %d: %s", tc.name, r.Code, r.Body)
+			}
+		})
+	}
+}
+
 func TestValidateSSHForward(t *testing.T) {
 	if err := validateSSHForward(false, "", 0, "", ""); err != nil {
 		t.Fatalf("disabled SSH forwarding must not require settings: %v", err)

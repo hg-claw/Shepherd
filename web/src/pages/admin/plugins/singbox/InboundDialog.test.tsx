@@ -6,6 +6,14 @@ import i18n from '@/i18n'
 import InboundDialog from './InboundDialog'
 import * as pluginsAPI from '@/api/plugins'
 
+vi.mock('@/api/servers', () => ({
+  useServers: () => ({
+    data: [
+      { id: 1, name: 'S1', ssh_host: { String: '10.0.0.5', Valid: true } },
+    ],
+  }),
+}))
+
 vi.mock('@/api/plugins', () => ({
   listSingboxCerts:     vi.fn().mockResolvedValue([
     {
@@ -1100,5 +1108,78 @@ describe('singbox/InboundDialog', () => {
         }),
       ),
     )
+  })
+
+  it('creates a direct port forward relay without proxy credentials', async () => {
+    const spy = vi.spyOn(pluginsAPI, 'createSingboxInbound')
+    render(
+      <InboundDialog serverID={1} open onClose={() => {}} onSaved={() => {}} />,
+      { wrapper },
+    )
+    fireEvent.change(screen.getByLabelText(/role/i), { target: { value: 'relay' } })
+    fireEvent.change(screen.getByLabelText(/landing source/i), { target: { value: 'direct' } })
+
+    expect(screen.queryByRole('combobox', { name: /protocol/i })).toBeNull()
+    expect(screen.queryByText(/surge ssh forwarding/i)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(/forward target/i), { target: { value: '10.0.0.5:80' } })
+    fireEvent.change(screen.getByLabelText(/network/i), { target: { value: 'tcp' } })
+    fireEvent.change(screen.getByLabelText(/source ip whitelist/i), { target: { value: '1.2.3.4\n10.0.0.0/24' } })
+    fireEvent.change(screen.getByLabelText(/^port$/i), { target: { value: '18080' } })
+    fireEvent.change(screen.getByLabelText(/alias/i), { target: { value: 'Origin HTTP' } })
+    fireEvent.click(screen.getByRole('button', { name: /create/i }))
+
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          server_id: 1,
+          port: 18080,
+          role: 'relay',
+          relay_mode: 'forward',
+          protocol: 'direct',
+          custom_upstream_url: '10.0.0.5:80',
+          extra: JSON.stringify({ network: 'tcp', allow_source_ips: ['1.2.3.4', '10.0.0.0/24'] }),
+          alias: 'Origin HTTP',
+        }),
+      ),
+    )
+  })
+
+  it('edits an existing direct port forward target, network, and clears whitelist', async () => {
+    const spy = vi.spyOn(pluginsAPI, 'patchSingboxInbound')
+    const inbound = {
+      id: 41,
+      server_id: 1,
+      server_name: 'S1',
+      tag: 'relay-http',
+      alias: 'Origin HTTP',
+      port: 18080,
+      role: 'relay' as const,
+      protocol: 'direct' as const,
+      relay_mode: 'forward' as const,
+      custom_upstream_url: '10.0.0.5:80',
+      extra_json: '{"network":"tcp","allow_source_ips":["1.2.3.4/32"]}',
+      upstream_inbound_id: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    render(
+      <InboundDialog serverID={1} initial={inbound} open onClose={() => {}} onSaved={() => {}} />,
+      { wrapper },
+    )
+    const targetInput = screen.getByLabelText(/forward target/i) as HTMLInputElement
+    expect(targetInput.value).toBe('10.0.0.5:80')
+    const allowInput = screen.getByLabelText(/source ip whitelist/i) as HTMLTextAreaElement
+    expect(allowInput.value).toBe('1.2.3.4/32')
+
+    fireEvent.change(targetInput, { target: { value: 'example.com:8080' } })
+    fireEvent.change(screen.getByLabelText(/network/i), { target: { value: 'both' } })
+    fireEvent.change(allowInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    await waitFor(() => expect(spy).toHaveBeenCalled())
+    const patch = spy.mock.calls.find((c) => c[0] === 41)![1] as Record<string, unknown>
+    expect(patch.custom_upstream_url).toBe('example.com:8080')
+    expect(patch.extra).toBe('{}')
   })
 })

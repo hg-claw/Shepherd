@@ -21,11 +21,13 @@ func TestRenderedConfigPassesSingboxCheck(t *testing.T) {
 	psk := "psk-abcdefghijklmnop"
 	extraV5 := `{"obfs_mode":"http"}`
 	extraV6 := `{"mode":"unshaped"}`
+	extraTCP := `{"network":"tcp","allow_source_ips":["203.0.113.1/32"]}`
 	upstreamID := int64(1)
 	upstreamID6 := int64(2)
 	views := []InboundView{
 		{Inbound: Inbound{ServerID: 1, Tag: "landing-snell5", Port: 8443, Role: "landing", Protocol: "snell-v5", Password: &psk, ExtraJSON: &extraV5}},
 		{Inbound: Inbound{ServerID: 1, Tag: "landing-snell6", Port: 8444, Role: "landing", Protocol: "snell-v6", Password: &psk, ExtraJSON: &extraV6}},
+		{Inbound: Inbound{ServerID: 1, Tag: "relay-direct-http", Port: 8080, Role: "relay", Protocol: "direct", RelayMode: "forward", CustomUpstreamURL: "203.0.113.20:80", ExtraJSON: &extraTCP}},
 		// A proxy-mode relay pointed at the obfs-enabled v5 landing. This
 		// is the only thing that exercises renderRelayOutbound's snell
 		// branch — in particular whether sing-box's snell *outbound*

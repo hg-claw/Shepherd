@@ -13,6 +13,7 @@ import {
   generateX25519, generateShortID, generateSingboxWGKeypair, generateSnellV6LuckyPSK, listPluginHosts,
   type SingboxInbound, type SingboxProtocol, type SnellV6LuckyPSKResult,
 } from '@/api/plugins'
+import { useServers } from '@/api/servers'
 import { randomUUID, randomPort, randomPassword, randomSSKey } from '../xray/templates'
 import { singboxMinorAtLeast } from './version'
 
@@ -139,6 +140,7 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
     queryFn: () => listSingboxInbounds(),
   })
   const landings = allInbounds.filter((i) => i.role === 'landing')
+  const { data: allServers = [] } = useServers()
 
   // ── Form state ──
   const [protocol, setProtocol] = useState<SingboxProtocol>(initial?.protocol ?? 'vless-reality')
@@ -213,16 +215,39 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
   const [role, setRole]             = useState<'landing' | 'relay'>('landing')
   const [upstreamID, setUpstreamID] = useState<string>('')
   const [relayMode, setRelayMode]   = useState<'forward' | 'proxy'>('forward')
-  const [landingSource, setLandingSource] = useState<'existing' | 'custom'>(initial?.custom_upstream_url ? 'custom' : 'existing')
+  const [landingSource, setLandingSource] = useState<'existing' | 'custom' | 'direct'>(() => {
+    if (initial?.protocol === 'direct' && initial?.relay_mode === 'forward') return 'direct'
+    if (initial?.custom_upstream_url) return 'custom'
+    return 'existing'
+  })
   const [customUpstreamURL, setCustomUpstreamURL] = useState<string>(initial?.custom_upstream_url ?? '')
+  const [directNetwork, setDirectNetwork] = useState<'both' | 'tcp' | 'udp'>(() => {
+    const net = typeof initialExtra.network === 'string' ? initialExtra.network.toLowerCase() : ''
+    if (net === 'tcp' || net === 'udp') return net
+    return 'both'
+  })
+  const [directAllowIPs, setDirectAllowIPs] = useState<string>(() => {
+    const raw = initialExtra.allow_source_ips
+    if (Array.isArray(raw)) {
+      return raw.filter((v): v is string => typeof v === 'string').join('\n')
+    }
+    if (typeof raw === 'string') return raw
+    return ''
+  })
 
   const selectedLanding = landings.find((l) => String(l.id) === upstreamID)
-  const isCustomRelay = isEdit ? !!initial?.custom_upstream_url : role === 'relay' && landingSource === 'custom'
+  const isDirectPortForward = isEdit
+    ? initial?.role === 'relay' && initial?.relay_mode === 'forward' && initial?.protocol === 'direct'
+    : role === 'relay' && landingSource === 'direct'
+  const isCustomRelay = isEdit
+    ? !!initial?.custom_upstream_url && !isDirectPortForward
+    : role === 'relay' && landingSource === 'custom'
 
   // Forward relays render as a sing-box "direct" inbound — the protocol
   // switch is short-circuited server-side, so every protocol field is
-  // dead weight. Collapse them and inherit the landing's protocol.
-  const isForward = !isCustomRelay && role === 'relay' && relayMode === 'forward'
+  // dead weight. Collapse them and inherit the landing's protocol (or
+  // "direct" for standalone port forwarding).
+  const isForward = isDirectPortForward || (!isCustomRelay && role === 'relay' && relayMode === 'forward')
 
   // `role`/`relayMode` are create-only state and are deliberately never
   // seeded from `initial`, so `isForward` is structurally false for every
@@ -281,22 +306,45 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
       const body: Record<string, unknown> = {
         server_id: serverID,
         port:      Number(port),
-        // Forward relays skip the protocol picker entirely, so they have
-        // no protocol of their own — inherit the landing's. subgen's
-        // forward special-case and the inbound list's protocol column
-        // both read this field, so it must not be blank.
-        protocol:  isForward && selectedLanding ? selectedLanding.protocol : protocol,
+        // Forward relays skip the protocol picker entirely: standalone port
+        // forwards use "direct", while landing-backed forward relays inherit
+        // the landing's protocol.
+        protocol:  isDirectPortForward
+          ? 'direct'
+          : isForward && selectedLanding
+            ? selectedLanding.protocol
+            : protocol,
       }
 
       body.alias = alias
-      body.ssh_forward_enabled = sshEnabled
-      body.ssh_host = sshHost
-      body.ssh_port = Number(sshPort)
-      body.ssh_username = sshUsername
-      body.ssh_private_key = sshPrivateKey
-      body.ssh_use_localhost = sshEnabled && sshUseLocalhost
+      if (!isDirectPortForward) {
+        body.ssh_forward_enabled = sshEnabled
+        body.ssh_host = sshHost
+        body.ssh_port = Number(sshPort)
+        body.ssh_username = sshUsername
+        body.ssh_private_key = sshPrivateKey
+        body.ssh_use_localhost = sshEnabled && sshUseLocalhost
+      }
 
-      if (isCustomRelay) body.custom_upstream_url = customUpstreamURL.trim()
+      if (isCustomRelay || isDirectPortForward) body.custom_upstream_url = customUpstreamURL.trim()
+      if (isDirectPortForward) {
+        const nextExtra: Record<string, unknown> = { ...initialExtra }
+        if (directNetwork === 'both') {
+          delete nextExtra.network
+        } else {
+          nextExtra.network = directNetwork
+        }
+        const allowList = directAllowIPs
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (allowList.length === 0) {
+          delete nextExtra.allow_source_ips
+        } else {
+          nextExtra.allow_source_ips = allowList
+        }
+        body.extra = JSON.stringify(nextExtra)
+      }
 
       if (!isForward) {
         if (needsUUID(protocol))       body.uuid = uuid
@@ -358,8 +406,8 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
       }
       if (role === 'relay') {
         body.role = 'relay'
-        body.relay_mode = relayMode
-        if (!isCustomRelay) body.upstream_inbound_id = Number(upstreamID)
+        body.relay_mode = isDirectPortForward ? 'forward' : relayMode
+        if (!isCustomRelay && !isDirectPortForward) body.upstream_inbound_id = Number(upstreamID)
       } else {
         body.role = 'landing'
       }
@@ -423,7 +471,7 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
 
   function handleSave() {
     setError(null)
-    if (sshEnabled) {
+    if (!isDirectPortForward && sshEnabled) {
       if (!sshHost.trim() || !sshUsername.trim() || !sshPrivateKey.trim()) {
         setError(t('singbox.inbound_dialog.ssh_required', 'SSH host, username, and private key name are required'))
         return
@@ -432,6 +480,35 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
       if (!Number.isInteger(sshPortNumber) || sshPortNumber <= 0 || sshPortNumber > 65535) {
         setError(t('singbox.inbound_dialog.ssh_port_invalid', 'SSH port must be between 1 and 65535'))
         return
+      }
+    }
+    if (isDirectPortForward) {
+      const target = customUpstreamURL.trim()
+      if (!target) {
+        setError(t('singbox.inbound_dialog.direct_target_required', 'Target host:port is required (e.g. 1.2.3.4:80)'))
+        return
+      }
+      if (target.includes('://')) {
+        try {
+          const u = new URL(target)
+          const scheme = u.protocol.replace(':', '').toLowerCase()
+          if (!['direct', 'tcp', 'udp', 'http', 'https'].includes(scheme) || !u.hostname) {
+            throw new Error(t('singbox.inbound_dialog.direct_target_invalid', 'Enter host:port (e.g. 1.2.3.4:80) or http(s):// / tcp:// / udp:// address'))
+          }
+          if (!u.port && scheme !== 'http' && scheme !== 'https') {
+            throw new Error(t('singbox.inbound_dialog.direct_target_port_required', 'Target must include a port (1–65535)'))
+          }
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e))
+          return
+        }
+      } else {
+        const m = target.match(/^(\[[^\]]+\]|[^:\s/]+):(\d+)$/)
+        const p = m ? Number(m[2]) : 0
+        if (!m || !Number.isInteger(p) || p < 1 || p > 65535) {
+          setError(t('singbox.inbound_dialog.direct_target_invalid', 'Enter host:port (e.g. 1.2.3.4:80) or http(s):// / tcp:// / udp:// address'))
+          return
+        }
       }
     }
     if (!isEdit && role === 'relay' && landingSource === 'custom') {
@@ -533,69 +610,183 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
                     <Label className={labelCls} htmlFor="ib-landing-source">{t('singbox.inbound_dialog.landing_source', 'Landing source')}</Label>
                     <select id="ib-landing-source" className={selectCls} value={landingSource}
                       onChange={(e) => {
-                        const next = e.target.value as 'existing' | 'custom'
+                        const next = e.target.value as 'existing' | 'custom' | 'direct'
                         setLandingSource(next)
                         if (next === 'custom') setRelayMode('proxy')
+                        if (next === 'direct') setRelayMode('forward')
                       }}>
                       <option value="existing">{t('singbox.inbound_dialog.landing_existing', 'Existing landing')}</option>
                       <option value="custom">{t('singbox.inbound_dialog.landing_custom', 'Custom proxy URL')}</option>
+                      <option value="direct">{t('singbox.inbound_dialog.landing_direct', 'Direct port forward (TCP/UDP)')}</option>
                     </select>
                   </div>
-                  {landingSource === 'existing' ? <div>
-                    <Label className={labelCls} htmlFor="ib-upstream">{t('singbox.inbound_dialog.upstream', 'Upstream landing')}</Label>
-                    <select id="ib-upstream"
-                      className={selectCls}
-                      value={upstreamID}
-                      onChange={(e) => setUpstreamID(e.target.value)}>
-                      <option value="">{t('singbox.inbound_dialog.upstream_placeholder', 'Select a landing…')}</option>
-                      {landings.map((l) => (
-                        <option key={l.id} value={String(l.id)}>
-                          {l.server_name} / {l.tag} / {l.protocol}
-                        </option>
-                      ))}
-                    </select>
-                  </div> : <div>
-                    <Label className={labelCls} htmlFor="ib-custom-upstream">{t('singbox.inbound_dialog.custom_landing_url', 'Custom landing URL')}</Label>
-                    <Input id="ib-custom-upstream" className={inputCls} value={customUpstreamURL}
-                      onChange={(e) => setCustomUpstreamURL(e.target.value)}
-                      placeholder="tuic://uuid:password@example.com:443?sni=example.com" />
-                    <p className="text-2xs text-muted-foreground mt-0.5">
-                      {t('singbox.inbound_dialog.custom_landing_hint', 'Supported: tuic://, anytls://, http://, https://, socks://, socks5://. Include host and port; TUIC needs uuid:password, AnyTLS needs a password.')}
-                    </p>
-                  </div>}
-                  <div>
-                    <Label className={labelCls}>{t('singbox.inbound_dialog.relay_mode', 'Relay mode')}</Label>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={relayMode === 'forward' ? 'default' : 'outline'}
-                        aria-pressed={relayMode === 'forward'}
-                        onClick={() => { if (landingSource === 'existing') setRelayMode('forward') }}
-                        disabled={landingSource === 'custom'}
-                      >
-                        {t('singbox.inbound_dialog.mode_forward', 'Forward')}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={relayMode === 'proxy' ? 'default' : 'outline'}
-                        aria-pressed={relayMode === 'proxy'}
-                        onClick={() => setRelayMode('proxy')}
-                        disabled={upstreamIsWireGuard}
-                      >
-                        {t('singbox.inbound_dialog.mode_proxy', 'Proxy')}
-                      </Button>
+                  {landingSource === 'existing' && (
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-upstream">{t('singbox.inbound_dialog.upstream', 'Upstream landing')}</Label>
+                      <select id="ib-upstream"
+                        className={selectCls}
+                        value={upstreamID}
+                        onChange={(e) => setUpstreamID(e.target.value)}>
+                        <option value="">{t('singbox.inbound_dialog.upstream_placeholder', 'Select a landing…')}</option>
+                        {landings.map((l) => (
+                          <option key={l.id} value={String(l.id)}>
+                            {l.server_name} / {l.tag} / {l.protocol}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <p className="text-2xs text-muted-foreground mt-0.5">
-                      {relayMode === 'forward'
-                        ? t('singbox.inbound_dialog.mode_forward_desc', 'Transparently forwards raw bytes to the landing. Clients speak the landing\'s protocol; this relay needs no credentials.')
-                        : t('singbox.inbound_dialog.mode_proxy_desc', 'This relay terminates its own protocol with its own credentials, then dials the landing. Pick any protocol below — it does not have to match the landing.')}
-                    </p>
-                  </div>
+                  )}
+                  {landingSource === 'custom' && (
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-custom-upstream">{t('singbox.inbound_dialog.custom_landing_url', 'Custom landing URL')}</Label>
+                      <Input id="ib-custom-upstream" className={inputCls} value={customUpstreamURL}
+                        onChange={(e) => setCustomUpstreamURL(e.target.value)}
+                        placeholder="tuic://uuid:password@example.com:443?sni=example.com" />
+                      <p className="text-2xs text-muted-foreground mt-0.5">
+                        {t('singbox.inbound_dialog.custom_landing_hint', 'Supported: tuic://, anytls://, http://, https://, socks://, socks5://. Include host and port; TUIC needs uuid:password, AnyTLS needs a password.')}
+                      </p>
+                    </div>
+                  )}
+                  {landingSource === 'direct' && (
+                    <div className="space-y-2.5">
+                      <div>
+                        <Label className={labelCls} htmlFor="ib-direct-target">{t('singbox.inbound_dialog.direct_target_label', 'Forward target (host:port)')}</Label>
+                        <Input id="ib-direct-target" className={inputCls} value={customUpstreamURL}
+                          onChange={(e) => setCustomUpstreamURL(e.target.value)}
+                          placeholder="1.2.3.4:80 / example.com:8080" />
+                        <p className="text-2xs text-muted-foreground mt-0.5">
+                          {t('singbox.inbound_dialog.direct_target_hint', 'Transparently forwards raw traffic from this relay port to any target host:port (e.g. HTTP :80, HTTPS :443, or an internal service).')}
+                        </p>
+                      </div>
+                      {allServers.length > 0 && (
+                        <div>
+                          <Label className={labelCls} htmlFor="ib-direct-host-pick">{t('singbox.inbound_dialog.direct_quick_host', 'Quick fill from managed server (optional)')}</Label>
+                          <select
+                            id="ib-direct-host-pick"
+                            className={selectCls}
+                            value=""
+                            onChange={(e) => {
+                              const host = e.target.value
+                              if (!host) return
+                              const m = customUpstreamURL.trim().match(/:(\d+)$/)
+                              const curPort = m ? m[1] : '80'
+                              const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+                              setCustomUpstreamURL(`${formattedHost}:${curPort}`)
+                            }}
+                          >
+                            <option value="">{t('singbox.inbound_dialog.direct_quick_host_placeholder', '— pick a server IP to fill —')}</option>
+                            {allServers
+                              .filter((s) => s.ssh_host?.Valid && s.ssh_host.String)
+                              .map((s) => (
+                                <option key={s.id} value={s.ssh_host!.String}>
+                                  {s.name} ({s.ssh_host!.String})
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
+                      <div>
+                        <Label className={labelCls} htmlFor="ib-direct-network">{t('singbox.inbound_dialog.direct_network_label', 'Network')}</Label>
+                        <select
+                          id="ib-direct-network"
+                          className={selectCls}
+                          value={directNetwork}
+                          onChange={(e) => setDirectNetwork(e.target.value as 'both' | 'tcp' | 'udp')}
+                        >
+                          <option value="both">{t('singbox.inbound_dialog.direct_network_both', 'TCP + UDP (default)')}</option>
+                          <option value="tcp">TCP</option>
+                          <option value="udp">UDP</option>
+                        </select>
+                      </div>
+                      <div>
+                        <Label className={labelCls} htmlFor="ib-direct-allow-ips">{t('singbox.inbound_dialog.direct_allow_ips_label', 'Source IP whitelist (optional)')}</Label>
+                        <textarea
+                          id="ib-direct-allow-ips"
+                          rows={3}
+                          className="w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs mt-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          value={directAllowIPs}
+                          onChange={(e) => setDirectAllowIPs(e.target.value)}
+                          placeholder={t('singbox.inbound_dialog.direct_allow_ips_placeholder', 'Leave blank to allow all IPs. One IP or CIDR per line (e.g. 1.2.3.4 or 10.0.0.0/24)')}
+                        />
+                        <p className="text-2xs text-muted-foreground mt-0.5">
+                          {t('singbox.inbound_dialog.direct_allow_ips_hint', 'Only connections from these source IPs / CIDRs will be forwarded; all other sources are blocked.')}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {landingSource !== 'direct' && (
+                    <div>
+                      <Label className={labelCls}>{t('singbox.inbound_dialog.relay_mode', 'Relay mode')}</Label>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={relayMode === 'forward' ? 'default' : 'outline'}
+                          aria-pressed={relayMode === 'forward'}
+                          onClick={() => { if (landingSource === 'existing') setRelayMode('forward') }}
+                          disabled={landingSource === 'custom'}
+                        >
+                          {t('singbox.inbound_dialog.mode_forward', 'Forward')}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={relayMode === 'proxy' ? 'default' : 'outline'}
+                          aria-pressed={relayMode === 'proxy'}
+                          onClick={() => setRelayMode('proxy')}
+                          disabled={upstreamIsWireGuard}
+                        >
+                          {t('singbox.inbound_dialog.mode_proxy', 'Proxy')}
+                        </Button>
+                      </div>
+                      <p className="text-2xs text-muted-foreground mt-0.5">
+                        {relayMode === 'forward'
+                          ? t('singbox.inbound_dialog.mode_forward_desc', 'Transparently forwards raw bytes to the landing. Clients speak the landing\'s protocol; this relay needs no credentials.')
+                          : t('singbox.inbound_dialog.mode_proxy_desc', 'This relay terminates its own protocol with its own credentials, then dials the landing. Pick any protocol below — it does not have to match the landing.')}
+                      </p>
+                    </div>
+                  )}
                 </>
               )}
             </>
+          )}
+
+          {isRelayEdit && isDirectPortForward && (
+            <div className="space-y-2.5">
+              <div>
+                <Label className={labelCls} htmlFor="ib-direct-target-edit">{t('singbox.inbound_dialog.direct_target_label', 'Forward target (host:port)')}</Label>
+                <Input id="ib-direct-target-edit" className={inputCls} value={customUpstreamURL}
+                  onChange={(e) => setCustomUpstreamURL(e.target.value)}
+                  placeholder="1.2.3.4:80 / example.com:8080" />
+              </div>
+              <div>
+                <Label className={labelCls} htmlFor="ib-direct-network-edit">{t('singbox.inbound_dialog.direct_network_label', 'Network')}</Label>
+                <select
+                  id="ib-direct-network-edit"
+                  className={selectCls}
+                  value={directNetwork}
+                  onChange={(e) => setDirectNetwork(e.target.value as 'both' | 'tcp' | 'udp')}
+                >
+                  <option value="both">{t('singbox.inbound_dialog.direct_network_both', 'TCP + UDP (default)')}</option>
+                  <option value="tcp">TCP</option>
+                  <option value="udp">UDP</option>
+                </select>
+              </div>
+              <div>
+                <Label className={labelCls} htmlFor="ib-direct-allow-ips-edit">{t('singbox.inbound_dialog.direct_allow_ips_label', 'Source IP whitelist (optional)')}</Label>
+                <textarea
+                  id="ib-direct-allow-ips-edit"
+                  rows={3}
+                  className="w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs mt-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  value={directAllowIPs}
+                  onChange={(e) => setDirectAllowIPs(e.target.value)}
+                  placeholder={t('singbox.inbound_dialog.direct_allow_ips_placeholder', 'Leave blank to allow all IPs. One IP or CIDR per line (e.g. 1.2.3.4 or 10.0.0.0/24)')}
+                />
+                <p className="text-2xs text-muted-foreground mt-0.5">
+                  {t('singbox.inbound_dialog.direct_allow_ips_hint', 'Only connections from these source IPs / CIDRs will be forwarded; all other sources are blocked.')}
+                </p>
+              </div>
+            </div>
           )}
 
           {isRelayEdit && isCustomRelay && (
@@ -660,40 +851,42 @@ export default function InboundDialog({ serverID, serverHost, initial, open, onC
               placeholder={t('singbox.inbound_dialog.alias_placeholder', 'Optional — node alias, defaults to an auto-generated name if left blank')} />
           </div>
 
-          <div className="border-t pt-3 space-y-2">
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" className="h-3.5 w-3.5" checked={sshEnabled} onChange={(e) => setSSHEnabled(e.target.checked)} />
-              <span>{t('singbox.inbound_dialog.ssh_forward', 'Surge SSH forwarding')}</span>
-            </label>
-            {sshEnabled && (
-              <div className="space-y-2 pl-5">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label className={labelCls} htmlFor="ib-ssh-host">{t('singbox.inbound_dialog.ssh_host', 'SSH host')}</Label>
-                    <Input id="ib-ssh-host" className={inputCls} value={sshHost} onChange={(e) => setSSHHost(e.target.value)} placeholder={serverHost || 'server IP'} />
+          {!isDirectPortForward && (
+            <div className="border-t pt-3 space-y-2">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" className="h-3.5 w-3.5" checked={sshEnabled} onChange={(e) => setSSHEnabled(e.target.checked)} />
+                <span>{t('singbox.inbound_dialog.ssh_forward', 'Surge SSH forwarding')}</span>
+              </label>
+              {sshEnabled && (
+                <div className="space-y-2 pl-5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-ssh-host">{t('singbox.inbound_dialog.ssh_host', 'SSH host')}</Label>
+                      <Input id="ib-ssh-host" className={inputCls} value={sshHost} onChange={(e) => setSSHHost(e.target.value)} placeholder={serverHost || 'server IP'} />
+                    </div>
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-ssh-port">{t('singbox.inbound_dialog.ssh_port', 'SSH port')}</Label>
+                      <Input id="ib-ssh-port" className={inputCls} value={sshPort} onChange={(e) => setSSHPort(e.target.value)} placeholder="22" />
+                    </div>
                   </div>
-                  <div>
-                    <Label className={labelCls} htmlFor="ib-ssh-port">{t('singbox.inbound_dialog.ssh_port', 'SSH port')}</Label>
-                    <Input id="ib-ssh-port" className={inputCls} value={sshPort} onChange={(e) => setSSHPort(e.target.value)} placeholder="22" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-ssh-user">{t('singbox.inbound_dialog.ssh_username', 'SSH username')}</Label>
+                      <Input id="ib-ssh-user" className={inputCls} value={sshUsername} onChange={(e) => setSSHUsername(e.target.value)} placeholder="root" />
+                    </div>
+                    <div>
+                      <Label className={labelCls} htmlFor="ib-ssh-key">{t('singbox.inbound_dialog.ssh_private_key', 'Surge private key name')}</Label>
+                      <Input id="ib-ssh-key" className={inputCls} value={sshPrivateKey} onChange={(e) => setSSHPrivateKey(e.target.value)} placeholder="key-name" />
+                    </div>
                   </div>
+                  <label className="flex items-center gap-2 text-2xs text-muted-foreground cursor-pointer">
+                    <input type="checkbox" className="h-3 w-3" checked={sshUseLocalhost} onChange={(e) => setSSHUseLocalhost(e.target.checked)} />
+                    <span>{t('singbox.inbound_dialog.ssh_localhost', 'Use localhost for the generated node address')}</span>
+                  </label>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label className={labelCls} htmlFor="ib-ssh-user">{t('singbox.inbound_dialog.ssh_username', 'SSH username')}</Label>
-                    <Input id="ib-ssh-user" className={inputCls} value={sshUsername} onChange={(e) => setSSHUsername(e.target.value)} placeholder="root" />
-                  </div>
-                  <div>
-                    <Label className={labelCls} htmlFor="ib-ssh-key">{t('singbox.inbound_dialog.ssh_private_key', 'Surge private key name')}</Label>
-                    <Input id="ib-ssh-key" className={inputCls} value={sshPrivateKey} onChange={(e) => setSSHPrivateKey(e.target.value)} placeholder="key-name" />
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 text-2xs text-muted-foreground cursor-pointer">
-                  <input type="checkbox" className="h-3 w-3" checked={sshUseLocalhost} onChange={(e) => setSSHUseLocalhost(e.target.checked)} />
-                  <span>{t('singbox.inbound_dialog.ssh_localhost', 'Use localhost for the generated node address')}</span>
-                </label>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {!isForward && (
             <>

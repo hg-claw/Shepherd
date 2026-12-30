@@ -411,6 +411,25 @@ export default function InboundsTab() {
                     i.protocol === 'anytls'
                   )
                   const isForwardRelay = i.role === 'relay' && i.relay_mode === 'forward'
+                  const isDirectPortForward = isForwardRelay && i.protocol === 'direct' && !!i.custom_upstream_url
+                  const directMeta = (() => {
+                    if (!isDirectPortForward || !i.extra_json) return { network: '', allowIPs: [] as string[] }
+                    try {
+                      const ex = JSON.parse(i.extra_json) as { network?: string; allow_source_ips?: string[] }
+                      const network = ex.network === 'tcp' || ex.network === 'udp' ? ex.network : ''
+                      const allowIPs = Array.isArray(ex.allow_source_ips)
+                        ? ex.allow_source_ips.filter((v): v is string => typeof v === 'string' && v.length > 0)
+                        : []
+                      return { network, allowIPs }
+                    } catch {
+                      return { network: '', allowIPs: [] as string[] }
+                    }
+                  })()
+                  const directNetwork = directMeta.network
+                  const directAllowIPs = directMeta.allowIPs
+                  const directAddrs = isDirectPortForward
+                    ? entries.map((e) => `${formatURLHost(e.host)}:${i.port}`).filter(Boolean)
+                    : []
                   const missingCert = needsTLS && !isForwardRelay && i.cert_id == null
                   const isActive = activeMap.get(i.tag) === true
                   const wgOwner = i.protocol === 'wireguard' && !isForwardRelay
@@ -437,16 +456,37 @@ export default function InboundsTab() {
                         )}
                       </TableCell>
                       <TableCell>
-                        {isLanding
-                          ? <Pill kind="neutral">landing</Pill>
-                          : (
-                            <span className="font-mono">
-                              <Pill kind="ok">relay</Pill>
-                              <span className="text-fg-dim ml-1">→ {i.upstream_tag} @ {i.upstream_server_name}</span>
-                            </span>
-                          )}
+                        {isLanding ? (
+                          <Pill kind="neutral">landing</Pill>
+                        ) : isDirectPortForward ? (
+                          <span className="font-mono inline-flex flex-wrap items-center gap-1">
+                            <Pill kind="ok">forward</Pill>
+                            <span className="text-fg-dim">→ {i.custom_upstream_url}</span>
+                            {directAllowIPs.length > 0 && (
+                              <span title={directAllowIPs.join('\n')}>
+                                <Pill kind="neutral">
+                                  {t('singbox.inbounds.whitelist_badge', 'Whitelist {{n}}', { n: directAllowIPs.length })}
+                                </Pill>
+                              </span>
+                            )}
+                          </span>
+                        ) : i.custom_upstream_url ? (
+                          <span className="font-mono" title={i.custom_upstream_url}>
+                            <Pill kind="ok">relay</Pill>
+                            <span className="text-fg-dim ml-1">→ custom</span>
+                          </span>
+                        ) : (
+                          <span className="font-mono">
+                            <Pill kind="ok">relay</Pill>
+                            <span className="text-fg-dim ml-1">→ {i.upstream_tag} @ {i.upstream_server_name}</span>
+                          </span>
+                        )}
                       </TableCell>
-                      <TableCell className="font-mono text-sm">{i.protocol}</TableCell>
+                      <TableCell className="font-mono text-sm">
+                        {isDirectPortForward
+                          ? `direct (${directNetwork || 'tcp+udp'})`
+                          : i.protocol}
+                      </TableCell>
                       <TableCell className="font-mono text-sm">{i.port}</TableCell>
                       <TableCell className="font-mono text-sm text-muted-foreground">{i.alias || '—'}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">
@@ -466,7 +506,24 @@ export default function InboundsTab() {
                             + {t('singbox.inbounds.bulk_relay_button', 'Bulk Relay')}
                           </Button>
                         )}
-                        {!wgOwner && (
+                        {!wgOwner && isDirectPortForward && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={directAddrs.length === 0}
+                            title={t('singbox.inbounds.copy_addr_title', 'Copy relay listen address (host:port)')}
+                            onClick={async () => {
+                              if (directAddrs.length === 0) return
+                              try {
+                                await copyText(directAddrs.join('\n'))
+                                toast('success', t('singbox.inbounds.copy_addr_copied_toast', 'Forward address copied'))
+                              } catch (e) { toast('error', String((e as Error)?.message ?? e)) }
+                            }}
+                          >
+                            {t('singbox.inbounds.copy_addr_button', 'Copy Addr')}
+                          </Button>
+                        )}
+                        {!wgOwner && !isDirectPortForward && (
                           <Button size="xs" variant="ghost"
                             disabled={!canCopyURL}
                             title={copyTitle}

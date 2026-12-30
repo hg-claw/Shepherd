@@ -29,7 +29,7 @@ func isValidProtocol(p string) bool {
 		"vmess-tcp", "vmess-http", "vmess-quic", "vmess-ws-tls", "vmess-h2-tls", "vmess-httpupgrade-tls",
 		"trojan-tls", "trojan-ws-tls", "trojan-h2-tls", "trojan-httpupgrade-tls",
 		"hysteria2", "tuic-v5", "anytls", "shadowsocks-2022",
-		"snell-v5", "snell-v6", "wireguard",
+		"snell-v5", "snell-v6", "wireguard", "direct",
 	} {
 		if p == v {
 			return true
@@ -101,6 +101,10 @@ func validatePostInbound(ctx context.Context, store *InboundStore, body postInbo
 	if !isValidProtocol(body.Protocol) {
 		return fmt.Errorf("unknown protocol %q", body.Protocol)
 	}
+	directPortForward := isDirectPortForward(body.Protocol, body.Role, body.RelayMode, body.CustomUpstreamURL)
+	if body.Protocol == "direct" && !directPortForward {
+		return errors.New("protocol=direct is only valid for relay_mode=forward with a target address")
+	}
 	// The psk is only needed by rows that actually terminate snell. A
 	// forward-mode relay renders as {"type":"direct", …} — renderInbound
 	// short-circuits before the protocol switch, so the psk would never
@@ -131,10 +135,19 @@ func validatePostInbound(ctx context.Context, store *InboundStore, body postInbo
 				return errors.New("custom_upstream_url and upstream_inbound_id are mutually exclusive")
 			}
 			if body.RelayMode == "forward" {
-				return errors.New("custom landing only supports relay_mode=proxy")
-			}
-			if _, err := parseCustomLandingURL(customURL); err != nil {
-				return err
+				if body.Protocol != "direct" {
+					return errors.New("custom landing only supports relay_mode=proxy (use protocol=direct for direct port forwarding)")
+				}
+				if _, _, _, err := parseDirectForwardTarget(customURL); err != nil {
+					return err
+				}
+				if _, err := normalizeDirectForwardExtra(body.Extra); err != nil {
+					return err
+				}
+			} else {
+				if _, err := parseCustomLandingURL(customURL); err != nil {
+					return err
+				}
 			}
 		} else {
 			if body.UpstreamInboundID == nil {
@@ -311,6 +324,15 @@ func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
 				return
 			}
 		}
+		customUpstream := strings.TrimSpace(body.CustomUpstreamURL)
+		if isDirectPortForward(body.Protocol, body.Role, body.RelayMode, customUpstream) {
+			if _, _, norm, err := parseDirectForwardTarget(customUpstream); err == nil {
+				customUpstream = norm
+			}
+			if normExtra, err := normalizeDirectForwardExtra(extraJSON); err == nil {
+				extraJSON = normExtra
+			}
+		}
 		in := Inbound{
 			ServerID:               body.ServerID,
 			Tag:                    store.GenerateTag(body.Role),
@@ -334,7 +356,7 @@ func postInboundHandler(deps plugins.Deps) http.HandlerFunc {
 			SSMethod:               body.SSMethod,
 			ExtraJSON:              extraJSON,
 			UpstreamInboundID:      body.UpstreamInboundID,
-			CustomUpstreamURL:      strings.TrimSpace(body.CustomUpstreamURL),
+			CustomUpstreamURL:      customUpstream,
 			RelayMode:              body.RelayMode,
 			SSHForwardEnabled:      body.SSHForwardEnabled,
 			SSHHost:                body.SSHHost,
@@ -524,11 +546,28 @@ func patchInboundHandler(deps plugins.Deps) http.HandlerFunc {
 				writeErr(w, 409, "cannot add custom landing to a relay using an existing landing")
 				return
 			}
-			if _, err := parseCustomLandingURL(customURL); err != nil {
+			if row.RelayMode == "forward" && row.Protocol == "direct" {
+				_, _, norm, err := parseDirectForwardTarget(customURL)
+				if err != nil {
+					writeErr(w, 409, err.Error())
+					return
+				}
+				*patch.CustomUpstreamURL = norm
+			} else {
+				if _, err := parseCustomLandingURL(customURL); err != nil {
+					writeErr(w, 409, err.Error())
+					return
+				}
+				*patch.CustomUpstreamURL = customURL
+			}
+		}
+		if row.Role == "relay" && row.RelayMode == "forward" && row.Protocol == "direct" && patch.ExtraJSON != nil {
+			normExtra, err := normalizeDirectForwardExtra(patch.ExtraJSON)
+			if err != nil {
 				writeErr(w, 409, err.Error())
 				return
 			}
-			*patch.CustomUpstreamURL = customURL
+			patch.ExtraJSON = normExtra
 		}
 		if row.Protocol == "snell-v6" && row.RelayMode != "forward" && patch.Password != nil {
 			if n := len([]byte(*patch.Password)); n < 12 || n > 255 {

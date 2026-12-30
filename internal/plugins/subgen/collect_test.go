@@ -79,15 +79,20 @@ func TestCollectNodes_SkipsForwardRelay(t *testing.T) {
 	d.MustExec(`INSERT INTO servers(id,name,ssh_host,country_code) VALUES (1,'hk','9.9.9.9','HK')`)
 	d.MustExec(`INSERT INTO singbox_inbounds(id,server_id,tag,port,role,relay_mode,protocol)
 	            VALUES (30,1,'fwd',443,'relay','forward','hysteria2')`)
-	nodes, warns, err := CollectNodes(ctx, d, []Selection{{Source: "singbox", InboundID: 30}})
+	d.MustExec(`INSERT INTO singbox_inbounds(id,server_id,tag,port,role,relay_mode,protocol)
+	            VALUES (31,1,'direct-http',8080,'relay','forward','direct')`)
+	nodes, warns, err := CollectNodes(ctx, d, []Selection{
+		{Source: "singbox", InboundID: 30},
+		{Source: "singbox", InboundID: 31},
+	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(nodes) != 0 {
-		t.Fatalf("expected 0 nodes for forward relay, got %+v", nodes)
+		t.Fatalf("expected 0 nodes for forward/direct relays, got %+v", nodes)
 	}
-	if len(warns) != 1 {
-		t.Fatalf("expected 1 skip warning, got %v", warns)
+	if len(warns) != 2 {
+		t.Fatalf("expected 2 skip warnings, got %v", warns)
 	}
 }
 

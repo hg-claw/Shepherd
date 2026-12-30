@@ -143,3 +143,190 @@ func TestRenderServerConfigCustomRelayWithoutUpstream(t *testing.T) {
 		t.Fatal("custom outbound not found")
 	}
 }
+
+func TestParseDirectForwardTarget(t *testing.T) {
+	tests := []struct {
+		raw      string
+		wantHost string
+		wantPort int
+		wantNorm string
+	}{
+		{"1.2.3.4:80", "1.2.3.4", 80, "1.2.3.4:80"},
+		{"example.com:8080", "example.com", 8080, "example.com:8080"},
+		{"[2001:db8::1]:443", "2001:db8::1", 443, "[2001:db8::1]:443"},
+		{"http://origin.example.com", "origin.example.com", 80, "origin.example.com:80"},
+		{"https://origin.example.com", "origin.example.com", 443, "origin.example.com:443"},
+		{"http://10.0.0.5:8080/", "10.0.0.5", 8080, "10.0.0.5:8080"},
+		{"tcp://127.0.0.1:3000", "127.0.0.1", 3000, "127.0.0.1:3000"},
+		{"direct://[2001:db8::2]:8080", "2001:db8::2", 8080, "[2001:db8::2]:8080"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			h, p, norm, err := parseDirectForwardTarget(tt.raw)
+			if err != nil {
+				t.Fatalf("parseDirectForwardTarget(%q): %v", tt.raw, err)
+			}
+			if h != tt.wantHost || p != tt.wantPort || norm != tt.wantNorm {
+				t.Fatalf("got (%q, %d, %q), want (%q, %d, %q)", h, p, norm, tt.wantHost, tt.wantPort, tt.wantNorm)
+			}
+		})
+	}
+}
+
+func TestParseDirectForwardTargetRejectsInvalid(t *testing.T) {
+	for _, raw := range []string{
+		"",
+		"example.com",
+		"example.com:0",
+		"example.com:70000",
+		"socks5://example.com:1080",
+		"tuic://u:p@example.com:443",
+		"http://user:pass@example.com:80",
+		"http://example.com:80/api",
+		"tcp://example.com",
+	} {
+		if _, _, _, err := parseDirectForwardTarget(raw); err == nil {
+			t.Errorf("parseDirectForwardTarget(%q) unexpectedly succeeded", raw)
+		}
+	}
+}
+
+func TestRenderServerConfigDirectPortForward(t *testing.T) {
+	tcpExtra := `{"network":"tcp"}`
+	views := []InboundView{
+		{
+			Inbound: Inbound{
+				Tag:               "relay-http",
+				Port:              18080,
+				Role:              "relay",
+				Protocol:          "direct",
+				RelayMode:         "forward",
+				CustomUpstreamURL: "10.0.0.5:80",
+				ExtraJSON:         &tcpExtra,
+			},
+		},
+		{
+			Inbound: Inbound{
+				Tag:               "relay-both",
+				Port:              18081,
+				Role:              "relay",
+				Protocol:          "direct",
+				RelayMode:         "forward",
+				CustomUpstreamURL: "origin.example.com:8080",
+			},
+		},
+		// Co-existing landing ensures the private-IP block rule is appended AFTER
+		// direct port-forward inbound rules so forwarding to 10.0.0.5:80 still works.
+		{
+			Inbound: Inbound{
+				Tag:      "landing-vmess",
+				Port:     18082,
+				Role:     "landing",
+				Protocol: "vmess-tcp",
+			},
+		},
+	}
+	b, err := RenderServerConfig(views, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	ibs := cfg["inbounds"].([]any)
+	httpIB := ibs[0].(map[string]any)
+	if httpIB["type"] != "direct" || httpIB["override_address"] != "10.0.0.5" || httpIB["override_port"] != float64(80) || httpIB["network"] != "tcp" {
+		t.Fatalf("unexpected tcp direct forward inbound: %#v", httpIB)
+	}
+	bothIB := ibs[1].(map[string]any)
+	if bothIB["type"] != "direct" || bothIB["override_address"] != "origin.example.com" || bothIB["override_port"] != float64(8080) {
+		t.Fatalf("unexpected both direct forward inbound: %#v", bothIB)
+	}
+	if _, hasNet := bothIB["network"]; hasNet {
+		t.Fatalf("expected network to be omitted when both tcp+udp, got %#v", bothIB["network"])
+	}
+	route := cfg["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	if len(rules) != 3 {
+		t.Fatalf("want 3 route rules (2 relays + 1 landing private-ip block), got %d: %#v", len(rules), rules)
+	}
+	r0 := rules[0].(map[string]any)
+	if r0["outbound"] != "direct" || r0["inbound"].([]any)[0] != "relay-http" {
+		t.Fatalf("unexpected first route rule: %#v", r0)
+	}
+	r2 := rules[2].(map[string]any)
+	if r2["outbound"] != "block" {
+		t.Fatalf("expected private-ip block rule last, got %#v", r2)
+	}
+}
+
+func TestParseDirectForwardAllowIPs(t *testing.T) {
+	raw := `{"allow_source_ips":["1.2.3.4","10.0.0.5/24","2001:db8::1","1.2.3.4/32"]}`
+	got, err := parseDirectForwardAllowIPs(&raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1.2.3.4/32", "10.0.0.0/24", "2001:db8::1/128"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d]=%q, want %q", i, got[i], want[i])
+		}
+	}
+
+	for _, bad := range []string{
+		`{"allow_source_ips":["not-an-ip"]}`,
+		`{"allow_source_ips":["999.1.1.1"]}`,
+		`{"allow_source_ips":["10.0.0.0/33"]}`,
+		`{"allow_source_ips":[123]}`,
+	} {
+		b := bad
+		if _, err := parseDirectForwardAllowIPs(&b); err == nil {
+			t.Errorf("parseDirectForwardAllowIPs(%s) unexpectedly succeeded", bad)
+		}
+	}
+}
+
+func TestRenderServerConfigDirectPortForwardWithWhitelist(t *testing.T) {
+	extra := `{"network":"tcp","allow_source_ips":["1.2.3.4","10.0.0.5/24"]}`
+	views := []InboundView{
+		{
+			Inbound: Inbound{
+				Tag:               "relay-http-wl",
+				Port:              18080,
+				Role:              "relay",
+				Protocol:          "direct",
+				RelayMode:         "forward",
+				CustomUpstreamURL: "127.0.0.1:8080",
+				ExtraJSON:         &extra,
+			},
+		},
+	}
+	b, err := RenderServerConfig(views, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	rules := cfg["route"].(map[string]any)["rules"].([]any)
+	if len(rules) != 2 {
+		t.Fatalf("want 2 route rules (allow whitelist + block rest), got %d: %#v", len(rules), rules)
+	}
+	allowRule := rules[0].(map[string]any)
+	if allowRule["outbound"] != "direct" || allowRule["inbound"].([]any)[0] != "relay-http-wl" {
+		t.Fatalf("unexpected allow rule: %#v", allowRule)
+	}
+	cidrs := allowRule["source_ip_cidr"].([]any)
+	if len(cidrs) != 2 || cidrs[0] != "1.2.3.4/32" || cidrs[1] != "10.0.0.0/24" {
+		t.Fatalf("unexpected source_ip_cidr: %#v", cidrs)
+	}
+	blockRule := rules[1].(map[string]any)
+	if blockRule["outbound"] != "block" || blockRule["inbound"].([]any)[0] != "relay-http-wl" {
+		t.Fatalf("unexpected fallback block rule: %#v", blockRule)
+	}
+}

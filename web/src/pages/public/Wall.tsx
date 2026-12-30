@@ -14,6 +14,7 @@ import { useLiveNet, useWallLiveConnection, useWallLiveStore } from '@/api/wallL
 import { LiveNetCell } from '@/components/LiveNetCell'
 import { DottedGlobe } from '@/components/DottedGlobe'
 import { PublicServerDetailView } from '@/components/PublicServerDetailView'
+import { formatLossPct, lossTone } from '@/components/NetqualityChart'
 import { bps, bytes } from '@/lib/bytes'
 import { cn } from '@/lib/utils'
 import { Seg } from '@/components/Seg'
@@ -25,7 +26,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 
 const WALL_VIEW_KEY = 'shep_wall_view'
 
-type SortKey = 'default' | 'cpu' | 'mem' | 'disk' | 'rx' | 'tx' | 'traffic' | 'latency' | 'load'
+type SortKey = 'default' | 'cpu' | 'mem' | 'disk' | 'rx' | 'tx' | 'traffic' | 'latency' | 'loss' | 'load'
 
 const ISP_FALLBACK: Record<NetqualityISPSummary['isp'], string> = {
   telecom: 'Telecom',
@@ -51,26 +52,34 @@ function avgLoss(s: PublicCard): number | null {
   return s.netquality.reduce((a, n) => a + n.loss_pct, 0) / s.netquality.length
 }
 
-// Derive a 24-segment heartbeat bar pattern from real status + latency/loss/load.
+// Derive a 24-segment health bar proportionally from real online state & packet loss.
 function buildHeartbeatSegments(s: PublicCard): Array<'ok' | 'warn' | 'err'> {
+  const total = 24
   const segs: Array<'ok' | 'warn' | 'err'> = []
   if (!s.online) {
-    for (let i = 0; i < 24; i++) segs.push(i < 16 ? 'warn' : 'err')
+    for (let i = 0; i < total; i++) segs.push('err')
+    return segs
+  }
+  const loss = avgLoss(s)
+  if (loss != null && loss >= 0.05) {
+    const badCount = Math.min(total, Math.max(1, Math.round((loss / 100) * total)))
+    const badTone: 'warn' | 'err' = loss >= 5 ? 'err' : 'warn'
+    for (let i = 0; i < total - badCount; i++) segs.push('ok')
+    for (let i = 0; i < badCount; i++) segs.push(badTone)
     return segs
   }
   const lat = avgLatency(s)
-  const loss = avgLoss(s) ?? 0
   const cpu = s.latest?.cpu_pct ?? 0
-  const seed = s.id * 7 + Math.round(cpu)
-  for (let i = 0; i < 24; i++) {
-    if (loss >= 15 && (i + seed) % 5 === 0) {
-      segs.push('err')
-    } else if ((loss >= 1.5 || (lat != null && lat > 160) || cpu >= 85) && (i + seed) % 6 === 0) {
-      segs.push('warn')
-    } else {
-      segs.push('ok')
-    }
+  if (cpu >= 92) {
+    for (let i = 0; i < total; i++) segs.push('err')
+    return segs
   }
+  if (cpu >= 80 || (lat != null && lat > 200)) {
+    for (let i = 0; i < total - 3; i++) segs.push('ok')
+    for (let i = 0; i < 3; i++) segs.push('warn')
+    return segs
+  }
+  for (let i = 0; i < total; i++) segs.push('ok')
   return segs
 }
 
@@ -150,6 +159,8 @@ export default function Wall() {
           )
         case 'latency':
           return (avgLatency(a) ?? 99999) - (avgLatency(b) ?? 99999)
+        case 'loss':
+          return (avgLoss(b) ?? -1) - (avgLoss(a) ?? -1)
         case 'load':
           return (live[b.id]?.load_1 ?? b.latest?.load_1 ?? -1) - (live[a.id]?.load_1 ?? a.latest?.load_1 ?? -1)
         default:
@@ -196,9 +207,12 @@ export default function Wall() {
     { key: 'tx', label: t('wall.sort.tx', 'Upload ↓') },
     { key: 'traffic', label: t('wall.sort.traffic', 'Traffic ↓') },
     { key: 'latency', label: t('wall.sort.latency', 'Latency ↑') },
+    { key: 'loss', label: t('wall.sort.loss', 'Loss ↓') },
     { key: 'load', label: t('wall.sort.load', 'Load ↓') },
   ]
   const currentSortLabel = sortOptions.find((o) => o.key === sortKey)?.label ?? sortOptions[0].label
+
+  const hasAnyNetquality = list.some((s) => (s.netquality?.length ?? 0) > 0)
 
   const selectedServer =
     selectedServerId != null ? list.find((s) => s.id === selectedServerId) ?? null : null
@@ -406,6 +420,7 @@ export default function Wall() {
             {view === 'list' ? (
               <ServerListTable
                 servers={ordered}
+                showNetquality={hasAnyNetquality}
                 onSelect={(id) => setSelectedServerId(id)}
               />
             ) : (
@@ -455,21 +470,28 @@ function NetworkHeroPanel({
   const rx = online.reduce((a, s) => a + (live[s.id]?.rx_bps ?? s.latest?.net_rx_bps ?? 0), 0)
   const tx = online.reduce((a, s) => a + (live[s.id]?.tx_bps ?? s.latest?.net_tx_bps ?? 0), 0)
 
-  // Compute aggregate ISP latencies when netquality samples exist
+  // Compute aggregate ISP latencies & packet loss when netquality samples exist
   const ispAvg = useMemo(() => {
-    const sums: Record<string, { sum: number; n: number }> = {}
+    const sums: Record<string, { rttSum: number; rttN: number; lossSum: number; lossN: number }> = {}
     for (const s of online) {
       for (const nq of s.netquality ?? []) {
-        if (nq.rtt_avg_ms <= 0) continue
-        const cur = sums[nq.isp] ?? { sum: 0, n: 0 }
-        cur.sum += nq.rtt_avg_ms
-        cur.n += 1
+        const cur = sums[nq.isp] ?? { rttSum: 0, rttN: 0, lossSum: 0, lossN: 0 }
+        if (nq.rtt_avg_ms > 0) {
+          cur.rttSum += nq.rtt_avg_ms
+          cur.rttN += 1
+        }
+        cur.lossSum += nq.loss_pct
+        cur.lossN += 1
         sums[nq.isp] = cur
       }
     }
     return (['telecom', 'unicom', 'mobile', 'overseas'] as const)
-      .filter((k) => sums[k]?.n > 0)
-      .map((k) => ({ isp: k, ms: Math.round(sums[k].sum / sums[k].n) }))
+      .filter((k) => (sums[k]?.lossN ?? 0) > 0)
+      .map((k) => ({
+        isp: k,
+        ms: sums[k].rttN > 0 ? Math.round(sums[k].rttSum / sums[k].rttN) : null,
+        loss: sums[k].lossSum / sums[k].lossN,
+      }))
   }, [online])
 
   // Visual bar scale against a 1 Gbps reference
@@ -527,12 +549,33 @@ function NetworkHeroPanel({
 
       <div className="flex items-center justify-between pt-2 border-t text-2xs font-mono text-muted-foreground">
         {ispAvg.length > 0 ? (
-          <span className="flex items-center gap-2.5 truncate">
-            {ispAvg.map((x) => (
-              <span key={x.isp}>
-                {t(`netquality.isp.${x.isp}`, ISP_FALLBACK[x.isp])} <b className="text-foreground">{x.ms}ms</b>
-              </span>
-            ))}
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 truncate">
+            {ispAvg.map((x) => {
+              const lTone = lossTone(x.loss)
+              const ispName = t(`netquality.isp.${x.isp}`, ISP_FALLBACK[x.isp])
+              return (
+                <span
+                  key={x.isp}
+                  title={`${ispName}: ${x.ms != null ? `${x.ms}ms` : '—'} · ${t('wall.loss', 'Loss')} ${formatLossPct(x.loss)}`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <span>{ispName}</span>
+                  <b className={cn(x.ms == null ? 'text-err' : 'text-foreground')}>
+                    {x.ms != null ? `${x.ms}ms` : t('public_detail.nq_timeout', 'Timeout')}
+                  </b>
+                  {x.loss >= 0.05 && (
+                    <span
+                      className={cn(
+                        'font-semibold',
+                        lTone === 'err' ? 'text-err' : 'text-warn',
+                      )}
+                    >
+                      {formatLossPct(x.loss)}
+                    </span>
+                  )}
+                </span>
+              )
+            })}
           </span>
         ) : (
           <span>{t('wall.stat.realtime', 'Realtime')} · {t('wall.stat.traffic', 'Traffic')}</span>
@@ -547,14 +590,16 @@ function NetworkHeroPanel({
 
 function ServerListTable({
   servers,
+  showNetquality,
   onSelect,
 }: {
   servers: PublicCard[]
+  showNetquality: boolean
   onSelect: (id: number) => void
 }) {
   const { t } = useTranslation()
   return (
-    <Table style={{ minWidth: 900 }}>
+    <Table style={{ minWidth: showNetquality ? 1020 : 900 }}>
       <TableHeader className="[&_th]:bg-elev [&_th]:px-3.5 [&_th]:py-2.5">
         <TableRow className="hover:bg-transparent">
           <TableHead>{t('wall.col.node', 'Node')}</TableHead>
@@ -564,25 +609,55 @@ function ServerListTable({
           <TableHead style={{ minWidth: 120 }}>{t('wall.col.disk', 'Disk')}</TableHead>
           <TableHead>{t('wall.col.network', 'Network ↓↑')}</TableHead>
           <TableHead>{t('wall.col.traffic', 'Traffic ↓↑')}</TableHead>
+          {showNetquality && (
+            <TableHead>{t('wall.col.quality', 'Latency / Loss')}</TableHead>
+          )}
           <TableHead className="text-right">{t('wall.col.load', 'Load')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className="[&_td]:px-3.5 [&_td]:py-2.5">
         {servers.map((s) => (
-          <ServerListRow key={s.id} server={s} onSelect={() => onSelect(s.id)} />
+          <ServerListRow
+            key={s.id}
+            server={s}
+            showNetquality={showNetquality}
+            onSelect={() => onSelect(s.id)}
+          />
         ))}
       </TableBody>
     </Table>
   )
 }
 
-function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: () => void }) {
+function ServerListRow({
+  server: s,
+  showNetquality,
+  onSelect,
+}: {
+  server: PublicCard
+  showNetquality: boolean
+  onSelect: () => void
+}) {
+  const { t } = useTranslation()
   const live = useLiveNet(s.id)
   const cpuPct = live?.cpu_pct ?? s.latest?.cpu_pct
   const memPct = live?.mem_pct ?? s.latest?.mem_pct
   const diskPct = maxDiskPct(live?.disks_pct ?? s.latest?.disks_pct)
   const load1 = live?.load_1 ?? s.latest?.load_1
   const netIfaces = live?.net_ifaces ?? s.latest?.net_ifaces ?? []
+  const lat = avgLatency(s)
+  const loss = avgLoss(s)
+  const hasNq = (s.netquality?.length ?? 0) > 0
+  const lTone = lossTone(loss)
+  const nqBreakdown = hasNq
+    ? s.netquality!
+        .map((n) => {
+          const name = t(`netquality.isp.${n.isp}`, ISP_FALLBACK[n.isp])
+          const rttStr = n.rtt_avg_ms > 0 ? `${Math.round(n.rtt_avg_ms)}ms` : t('public_detail.nq_timeout', 'Timeout')
+          return `${name} ${rttStr} (${formatLossPct(n.loss_pct)})`
+        })
+        .join(' · ')
+    : undefined
 
   return (
     <TableRow
@@ -679,6 +754,36 @@ function ServerListRow({ server: s, onSelect }: { server: PublicCard; onSelect: 
           <span>↑ {bytes(s.traffic_tx_bytes ?? 0)}</span>
         </div>
       </TableCell>
+      {/* Quality (Latency / Loss) */}
+      {showNetquality && (
+        <TableCell title={nqBreakdown}>
+          {s.online && hasNq ? (
+            <div className="flex items-center gap-1.5 font-mono tabular-nums text-2xs whitespace-nowrap">
+              <span
+                className={cn(
+                  'font-semibold',
+                  lat == null ? 'text-err' : lat > 160 ? 'text-warn' : 'text-foreground',
+                )}
+              >
+                {lat != null ? `${Math.round(lat)}ms` : t('public_detail.nq_timeout', 'Timeout')}
+              </span>
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 leading-none font-medium',
+                  lTone === 'err' && 'bg-err-soft text-err',
+                  lTone === 'warn' && 'bg-warn-soft text-warn',
+                  lTone === 'ok' && 'bg-ok-soft text-ok',
+                  lTone === 'neutral' && 'bg-sunken text-muted-foreground',
+                )}
+              >
+                {formatLossPct(loss)}
+              </span>
+            </div>
+          ) : (
+            <span className="text-fg-dim">—</span>
+          )}
+        </TableCell>
+      )}
       {/* Load */}
       <TableCell className="text-right font-mono tabular-nums text-sm">
         {s.online && load1 != null ? load1.toFixed(2) : <span className="text-fg-dim">—</span>}
@@ -803,19 +908,27 @@ function WallServerCard({
             )}
           </div>
 
-          {/* Latency & Loss + 24-segment heartbeat health bar */}
+          {/* Latency & Loss + 24-segment health bar */}
           <div>
             <div className="flex items-center justify-between font-mono text-2xs mb-1.5">
-              {lat != null ? (
+              {(s.netquality?.length ?? 0) > 0 ? (
                 <>
                   <span className="text-muted-foreground">
                     {t('wall.latency', 'Latency')}{' '}
-                    <b className={cn(lat > 160 ? 'text-warn' : 'text-ok')}>{Math.round(lat)} ms</b>
+                    <b className={cn(lat == null ? 'text-err' : lat > 160 ? 'text-warn' : 'text-ok')}>
+                      {lat != null ? `${Math.round(lat)} ms` : t('public_detail.nq_timeout', 'Timeout')}
+                    </b>
                   </span>
                   <span className="text-muted-foreground">
                     {t('wall.loss', 'Loss')}{' '}
-                    <b className={cn((loss ?? 0) >= 5 ? 'text-err' : (loss ?? 0) > 0.5 ? 'text-warn' : 'text-ok')}>
-                      {(loss ?? 0).toFixed(1)}%
+                    <b
+                      className={cn(
+                        lossTone(loss) === 'err' && 'text-err',
+                        lossTone(loss) === 'warn' && 'text-warn',
+                        lossTone(loss) === 'ok' && 'text-ok',
+                      )}
+                    >
+                      {formatLossPct(loss)}
                     </b>
                   </span>
                 </>
@@ -854,7 +967,7 @@ function WallServerCard({
             ) : (
               <span className="text-fg-dim">{t('wall.ungrouped', 'Ungrouped')}</span>
             )}
-            {lat != null && (
+            {(s.netquality?.length ?? 0) > 0 && (
               <span className="text-muted-foreground">
                 load {load1.toFixed(2)} · TCP {tcpConn}
               </span>

@@ -27,6 +27,13 @@ function rttKind(rttMs?: number, lossPct?: number): PillKind {
   return 'ok'
 }
 
+function lossKind(lossPct?: number): PillKind {
+  if (lossPct == null) return 'neutral'
+  if (lossPct >= 5) return 'err'
+  if (lossPct >= 0.05) return 'warn'
+  return 'ok'
+}
+
 function fmtRTT(rtt?: number) {
   if (rtt == null) return '—'
   return `${rtt.toFixed(1)} ms`
@@ -34,7 +41,9 @@ function fmtRTT(rtt?: number) {
 
 function fmtLoss(loss?: number) {
   if (loss == null) return '—'
-  return `${loss.toFixed(0)}%`
+  if (loss < 0.05) return '0%'
+  if (loss >= 99.95) return '100%'
+  return `${loss.toFixed(1)}%`
 }
 
 export default function ResultsTab() {
@@ -135,7 +144,9 @@ export default function ResultsTab() {
                     <TableCell>
                       <Pill kind={rttKind(r.rtt_avg_ms, r.loss_pct)}>{fmtRTT(r.rtt_avg_ms)}</Pill>
                     </TableCell>
-                    <TableCell>{fmtLoss(r.loss_pct)}</TableCell>
+                    <TableCell>
+                      <Pill kind={lossKind(r.loss_pct)}>{fmtLoss(r.loss_pct)}</Pill>
+                    </TableCell>
                     <TableCell className="font-mono text-2xs text-muted-foreground">
                       {r.ts ? new Date(r.ts).toLocaleTimeString() : '—'}
                     </TableCell>

@@ -90,8 +90,8 @@ const ISP_SHORT: Record<NetqualityISPSummary['isp'], string> = {
 // Loss > 10% steals the colour from RTT — a fast-looking line that
 // drops 30% of packets isn't actually fast.
 function rttTone(rtt: number, loss: number): 'ok' | 'warn' | 'err' {
-  if (loss >= 50) return 'err'
-  if (loss >= 10) return 'warn'
+  if (loss >= 5) return 'err'
+  if (loss >= 0.05) return 'warn'
   if (rtt >= 250) return 'err'
   if (rtt >= 150) return 'warn'
   return 'ok'
@@ -102,6 +102,9 @@ function NetqualityPills({ items }: { items: NetqualityISPSummary[] }) {
     <div className="flex gap-1.5 mt-1.5 flex-wrap" onClick={(e) => e.preventDefault()}>
       {items.map((it) => {
         const tone = rttTone(it.rtt_avg_ms, it.loss_pct)
+        const hasLoss = it.loss_pct >= 0.05
+        const rttStr = it.rtt_avg_ms > 0 ? `${it.rtt_avg_ms.toFixed(0)}ms` : '—'
+        const lossStr = it.loss_pct >= 99.95 ? '100%' : `${it.loss_pct.toFixed(1)}%`
         return (
           <span
             key={it.isp}
@@ -111,10 +114,11 @@ function NetqualityPills({ items }: { items: NetqualityISPSummary[] }) {
               tone === 'warn' && 'bg-warn/15 text-warn',
               tone === 'err' && 'bg-err/15 text-err',
             )}
-            title={`${it.isp}: ${it.rtt_avg_ms.toFixed(0)}ms / ${it.loss_pct.toFixed(0)}% loss`}
+            title={`${it.isp}: ${rttStr} / ${lossStr} loss`}
           >
             <span>{ISP_SHORT[it.isp]}</span>
-            <span>{it.rtt_avg_ms.toFixed(0)}ms</span>
+            <span>{rttStr}</span>
+            {hasLoss && <span className="opacity-85">· {lossStr}</span>}
           </span>
         )
       })}

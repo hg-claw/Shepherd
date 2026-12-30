@@ -42,6 +42,7 @@
       "tx": "上传 ↓",
       "traffic": "月流量 ↓",
       "latency": "延迟 ↑",
+      "loss": "丢包 ↓",
       "load": "负载 ↓",
       "collapse": "收起",
       "expand": "展开排序"
@@ -59,12 +60,20 @@
       "disk": "磁盘",
       "network": "网络 ↓↑",
       "traffic": "流量 ↓↑",
+      "quality": "延迟 / 丢包",
       "load": "负载"
     }
   },
   "public_detail": {
     "window": "遥测窗口",
     "netquality": "网络质量",
+    "nq_focus_hint": "点击线路卡片聚焦双轴丢包",
+    "nq_only_isp": "仅看：{{isp}}",
+    "nq_left_axis": "左轴 延迟(ms)",
+    "nq_right_axis": "右轴 丢包(%)",
+    "nq_timeout": "超时",
+    "nq_no_sample": "无采样",
+    "nq_pulse_hint": "底部脉冲=有丢包",
     "interfaces": "网卡实时流量",
     "redaction": "主机名、IP、数据中心等标识信息在公开页面已被脱敏。",
     "not_found": "未找到该服务器",
